@@ -54,6 +54,10 @@ async function main() {
     process.exit(1);
   }
 
+  // Say which database is about to change (host and name only, never the password).
+  const target = new URL(process.env.DATABASE_URL);
+  console.log(`[migrate] Database: ${target.hostname}${target.pathname}`);
+
   const client = new pg.Client(pgConfig());
   await client.connect();
   try {

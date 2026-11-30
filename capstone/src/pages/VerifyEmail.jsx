@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { authApi } from "../services/auth";
 import { AuthLayout } from "../components/common/AuthLayout";
+import { PATHS } from "../utils/routes";
 
 const MESSAGES = {
   loading: ["ti-loader-2 spin", "Verifying your email...", ""],
@@ -31,7 +32,7 @@ export default function VerifyEmail() {
   const [icon, title, intro] = MESSAGES[state];
   return (
     <AuthLayout subtitle="Email verification" icon={icon} title={title} intro={intro}>
-      {state !== "loading" && <Link className="btn btn-primary btn-block" to="/login">Go to sign in</Link>}
+      {state !== "loading" && <Link className="btn btn-primary btn-block" to={PATHS.adminLogin}>Go to admin sign in</Link>}
     </AuthLayout>
   );
 }

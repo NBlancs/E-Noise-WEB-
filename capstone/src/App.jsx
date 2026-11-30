@@ -6,6 +6,7 @@ import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { PublicOnly } from "./components/auth/PublicOnly";
 import { AppLayout } from "./components/layout/AppLayout";
 import { LoadingState } from "./components/common/UiStates";
+import { LEGACY_REDIRECTS, PATHS } from "./utils/routes";
 
 // Pages are loaded only when first opened, so the first download stays
 // small (Chart.js is only fetched for the pages with charts).
@@ -38,14 +39,17 @@ export default function App() {
       <ToastProvider>
         <Suspense fallback={<div className="auth-shell"><LoadingState label="Loading..." /></div>}>
           <Routes>
-            <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
-            <Route path="/register" element={<PublicOnly><Register /></PublicOnly>} />
-            <Route path="/verify-email" element={<VerifyEmail />} />
-            <Route path="/client/login" element={<PublicOnly><ClientLogin /></PublicOnly>} />
-            <Route path="/client/register" element={<PublicOnly><ClientRegister /></PublicOnly>} />
-            <Route path="/client/set-password" element={<ClientSetPassword />} />
-            {/* Old email links used /client/verify-email; they now go to the password setup page. */}
-            <Route path="/client/verify-email" element={<RedirectWithSearch to="/client/set-password" />} />
+            {/* The client login is the first screen. Signed in already: straight to your own dashboard. */}
+            <Route path={PATHS.clientLogin} element={<PublicOnly><ClientLogin /></PublicOnly>} />
+            <Route path={PATHS.clientRegister} element={<PublicOnly><ClientRegister /></PublicOnly>} />
+            <Route path={PATHS.clientSetPassword} element={<ClientSetPassword />} />
+            <Route path={PATHS.adminLogin} element={<PublicOnly><Login /></PublicOnly>} />
+            <Route path={PATHS.adminRegister} element={<PublicOnly><Register /></PublicOnly>} />
+            <Route path={PATHS.adminVerifyEmail} element={<VerifyEmail />} />
+            {/* Old addresses and email links keep working (the ?token= is kept). */}
+            {Object.entries(LEGACY_REDIRECTS).map(([from, to]) => (
+              <Route key={from} path={from} element={<RedirectWithSearch to={to} />} />
+            ))}
 
             <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
               <Route path="/overview" element={<LiveOverview />} />
@@ -68,8 +72,8 @@ export default function App() {
               <Route path="/client/profile" element={<ClientProfile />} />
             </Route>
 
-            <Route path="/" element={<Navigate to="/overview" replace />} />
-            <Route path="/client" element={<Navigate to="/client/dashboard" replace />} />
+            <Route path="/admin" element={<Navigate to={PATHS.adminHome} replace />} />
+            <Route path="/client" element={<Navigate to={PATHS.clientHome} replace />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>

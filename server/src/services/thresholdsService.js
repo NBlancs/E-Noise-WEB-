@@ -26,7 +26,7 @@ export async function updateThreshold(tableId, body = {}) {
   const pick = field => (body[field] !== undefined && body[field] !== null ? body[field] : table[field]);
   const warning = check.number(pick("warning_threshold"), "Warning threshold", { min: 0, max: 150 });
   const critical = check.number(pick("critical_threshold"), "Critical threshold", { min: 0, max: 150 });
-  const confirmation = check.number(pick("confirmation_seconds"), "Confirmation duration", { min: 0, max: 3600, integer: true });
+  const confirmation = check.number(pick("confirmation_seconds"), "Confirmation duration", { min: 1, max: 3600, integer: true });
   const status = check.oneOf(pick("status"), "Status", TABLE_STATUSES);
   if (warning >= critical) throw badRequest("Warning threshold must be less than the critical threshold.");
 

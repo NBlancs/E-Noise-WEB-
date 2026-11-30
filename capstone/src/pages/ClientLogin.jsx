@@ -5,6 +5,7 @@ import { Input } from "../components/common/FormFields";
 import { AuthLayout } from "../components/common/AuthLayout";
 import { clientApi } from "../services/client";
 import { isValidEmail } from "../utils/validation";
+import { afterLogin, PATHS } from "../utils/routes";
 
 export default function ClientLogin() {
   const { clientLogin } = useAuth();
@@ -25,8 +26,7 @@ export default function ClientLogin() {
     const result = await clientLogin(form.email.trim(), form.password);
     setSubmitting(false);
     if (result.ok) {
-      const requested = location.state?.from?.pathname;
-      return navigate(requested?.startsWith("/client/") ? requested : "/client/dashboard", { replace: true });
+      return navigate(afterLogin("client", location.state?.from?.pathname), { replace: true });
     }
     setError(result.message);
     setShowSetupHelp(true);
@@ -57,9 +57,10 @@ export default function ClientLogin() {
       )}
       <button className="btn btn-primary btn-block" disabled={submitting}>{submitting ? "Signing in..." : "Sign in"}</button>
       <div className="auth-switch">
-        New here? <Link to="/client/register">Create an account</Link>
-        <br />
-        Administrator? <Link to="/login">Admin sign in</Link>
+        New here? <Link to={PATHS.clientRegister}>Create an account</Link>
+      </div>
+      <div className="auth-admin-link">
+        <Link to={PATHS.adminLogin}>Admin login</Link>
       </div>
     </AuthLayout>
   );

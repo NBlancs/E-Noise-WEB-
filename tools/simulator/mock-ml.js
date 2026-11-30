@@ -8,9 +8,10 @@
 // and E-Noise category the real service would return
 // (ml-service/category_mapping.py). Clips without a label get --label.
 //
-// Control (for test scripts):  POST /__control {"mode":"up"|"down"|"error", "label":"talking"}
-//   down  = connections are dropped (like the laptop/tunnel being off)
-//   error = every request answers 503
+// Control (for test scripts):  POST /__control {"mode":"up"|"down"|"error", "label":"talking", "delayMs": 0}
+//   down    = connections are dropped (like the laptop/tunnel being off)
+//   error   = every request answers 503
+//   delayMs = answer /classify this much later (a slow laptop or tunnel)
 //
 // Usage: node mock-ml.js [--port 8001] [--label talking] [--key <ML_API_KEY>]
 import http from "node:http";
@@ -42,7 +43,7 @@ export const LABELS = {
 };
 
 export function startMockMl({ port = 8001, host = "127.0.0.1", label = "quiet", key = "", quiet = false } = {}) {
-  const state = { mode: "up", label, requests: [] };
+  const state = { mode: "up", label, delayMs: 0, requests: [] };
   const log = line => {
     if (!quiet) console.log(line);
   };
@@ -61,8 +62,9 @@ export function startMockMl({ port = 8001, host = "127.0.0.1", label = "quiet", 
           const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
           if (body.mode) state.mode = body.mode;
           if (body.label) state.label = body.label;
-          log(`[mock-ml] mode=${state.mode} default label=${state.label}`);
-          return json(200, { mode: state.mode, label: state.label });
+          if (body.delayMs !== undefined) state.delayMs = Number(body.delayMs) || 0;
+          log(`[mock-ml] mode=${state.mode} default label=${state.label} delay=${state.delayMs} ms`);
+          return json(200, { mode: state.mode, label: state.label, delayMs: state.delayMs });
         } catch {
           return json(400, { error: "bad control body" });
         }
@@ -80,7 +82,9 @@ export function startMockMl({ port = 8001, host = "127.0.0.1", label = "quiet", 
         const answer = LABELS[heard] || LABELS.quiet;
         state.requests.push({ at: new Date().toISOString(), heard, ...answer });
         log(`[mock-ml] classify: heard "${heard}" -> ${answer.category} (${answer.top_class}, ${answer.confidence})`);
-        return json(200, { category: answer.category, confidence: answer.confidence, top_class: answer.top_class });
+        const send = () => json(200, { category: answer.category, confidence: answer.confidence, top_class: answer.top_class });
+        if (state.delayMs > 0) return void setTimeout(send, state.delayMs);
+        return send();
       }
       return json(404, { detail: "not found" });
     });
@@ -94,6 +98,9 @@ export function startMockMl({ port = 8001, host = "127.0.0.1", label = "quiet", 
         state,
         setMode(mode) {
           state.mode = mode;
+        },
+        setDelay(ms) {
+          state.delayMs = ms;
         },
         close: () =>
           new Promise(done => {

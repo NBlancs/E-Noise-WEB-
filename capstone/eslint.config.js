@@ -24,7 +24,7 @@ export default [
     }
   },
   {
-    files: ["*.config.js"],
+    files: ["*.config.js", "tests/**/*.js"],
     languageOptions: { ecmaVersion: 2024, sourceType: "module", globals: { ...globals.node } }
   }
 ];

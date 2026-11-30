@@ -125,7 +125,7 @@ function serverEnv(mockMlUrl) {
     ML_API_KEY: secrets.mlKey,
     VIOLATION_COOLDOWN_SECONDS: String(COOLDOWN_SECONDS),
     MAX_STRIKES_PER_DAY: "1",
-    SENSOR_STALE_SECONDS: "15"
+    SENSOR_STALE_SECONDS: "30"
   };
 }
 
@@ -283,6 +283,12 @@ async function smoke() {
   const profile = await api("GET", "/api/client/profile", { token: clientLogin.data?.token });
   const clientOnAdmin = await api("GET", "/api/tables", { token: clientLogin.data?.token });
   const noToken = await api("GET", "/api/tables");
+  // The same email as the admin gets a separate client account with its own password.
+  await api("POST", "/api/client/register", { body: { email: adminEmail, full_name: "Sim Admin", consent: true } });
+  const [sameRow] = await q("SELECT verification_token FROM occupants WHERE email = $1", [adminEmail]);
+  const sameSet = sameRow ? await api("POST", "/api/client/set-password", { body: { token: sameRow.verification_token, password: secrets.clientPassword } }) : { status: 0 };
+  const sameClient = await api("POST", "/api/client/login", { body: { email: adminEmail, password: secrets.clientPassword } });
+  const sameAdmin = await api("POST", "/api/auth/login", { body: { email: adminEmail, password: secrets.adminPassword } });
   const corsOk = await api("GET", "/health", { headers: { Origin: "http://localhost:5173" } });
   const corsBad = await api("GET", "/health", { headers: { Origin: "https://evil.example" } });
 
@@ -297,6 +303,7 @@ async function smoke() {
     ["no admin endpoint creates occupants (POST /api/occupants 404)", createOccupant.status === 404],
     ["occupant self-register + set password + login", clientLogin.status === 200 && profile.status === 200],
     ["client token on admin route 403", clientOnAdmin.status === 403],
+    ["same email: separate client account (own password) + admin login both work", sameSet.status === 200 && sameClient.status === 200 && sameAdmin.status === 200],
     ["no token 401", noToken.status === 401],
     ["CORS: allowed origin echoed", corsOk.headers.get("access-control-allow-origin") === "http://localhost:5173"],
     ["CORS: other origin gets no CORS header", !corsBad.headers.get("access-control-allow-origin")]
@@ -406,10 +413,10 @@ async function sPhone() {
   const e1 = await violationCount("e");
   record(
     "S4c",
-    "Phone ringing (~80 dB, 8 s; 4 s phone rule)",
-    "Violation + strike (phone needs only 4 s once a confident phone label arrives)",
-    `${fmtInc(inc)} (top ${inc[0]?.top_class}, ${inc[0]?.duration_seconds}s); strikes ${e0}->${e1}; critical ${n.stats.criticalSeen ? "ON" : "off"}`,
-    inc.length === 1 && inc[0].status === "CONFIRMED" && inc[0].category === "Mobile Phone Noise" && e1 === e0 + 1
+    "Phone ringing (~80 dB, 8 s)",
+    "No incident, no strike: every incident needs the full 10 s at critical (the 4 s phone shortcut was removed)",
+    `${fmtInc(inc)}; strikes ${e0}->${e1}; critical ${n.stats.criticalSeen ? "ON" : "off"}`,
+    inc.length === 0 && e1 === e0 && !n.stats.criticalSeen
   );
 }
 
@@ -472,12 +479,40 @@ async function sMlDown() {
   const e1 = await violationCount("e");
   const status = await api("GET", "/api/system/status", { token: adminToken });
   ml.setMode("up");
+  const recordedAfter = inc[0]?.duration_seconds;
+  // The admin reviews it: "Confirm as violation" gives the strike.
+  const confirm = inc[0] ? await api("PUT", `/api/incidents/${inc[0].id}`, { token: adminToken, body: { status: "CONFIRMED", category: "Loud Conversation" } }) : { status: 0 };
+  const e2 = await violationCount("e");
   record(
     "S6",
-    "ML service down + sustained loud talking",
-    "Event logged as UNVERIFIED, no strike",
-    `${fmtInc(inc)}; strikes ${e0}->${e1}; critical ${n.stats.criticalSeen ? "ON" : "off"}; /api/system/status ml_service=${status.data?.ml_service}`,
-    inc.length === 1 && inc[0].status === "UNVERIFIED" && inc[0].filter_reason === "no_classification" && e1 === e0 && !n.stats.criticalSeen && status.data?.ml_service === "offline"
+    "ML service down + sustained loud talking, then the admin confirms it",
+    "Incident still recorded at 10 s, as UNVERIFIED (no strike, no bulb); \"Confirm as violation\" then gives the strike",
+    `${fmtInc(inc)} after ${recordedAfter}s; strikes ${e0}->${e1}; critical ${n.stats.criticalSeen ? "ON" : "off"}; /api/system/status ml_service=${status.data?.ml_service}; admin confirm ${confirm.status} -> strikes ${e2}`,
+    inc.length === 1 && inc[0].status === "UNVERIFIED" && inc[0].filter_reason === "no_classification" && recordedAfter === 10 && e1 === e0 && !n.stats.criticalSeen &&
+      status.data?.ml_service === "offline" && confirm.status === 200 && e2 === e0 + 1
+  );
+}
+
+async function sMlSlow() {
+  // The classifier answers 12 s late (slow laptop or tunnel): the incident is
+  // recorded at 10 s anyway (UNVERIFIED), and the late label then decides it.
+  ml.setDelay(12000);
+  const since = new Date().toISOString();
+  const t0 = Date.now();
+  const d0 = await violationCount("d");
+  const [n] = await playAndWait([[5, "talking"]], { after: 16000 });
+  ml.setDelay(0);
+  const inc = await incidentsSince(5, since);
+  const d1 = await violationCount("d");
+  const created = wsIncidents(5, t0);
+  const updated = ws.messages.filter(m => m.type === "incident:updated" && m.incident.table_id === tables[5].id && m.at >= t0);
+  record(
+    "S6b",
+    "Slow classifier (labels arrive 12 s late) + sustained loud talking",
+    "Recorded at 10 s as UNVERIFIED; the late label turns it into a violation: strike, critical bulb while still loud",
+    `created as ${created[0]?.incident.status} after ${inc[0]?.duration_seconds}s; now ${fmtInc(inc)}; WS incident:updated x${updated.length}; strikes ${d0}->${d1}; node critical ${n.stats.criticalSeen ? "ON" : "off"}`,
+    inc.length === 1 && created[0]?.incident.status === "UNVERIFIED" && inc[0].duration_seconds === 10 && inc[0].status === "CONFIRMED" &&
+      inc[0].category === "Loud Conversation" && updated.length >= 1 && d1 === d0 + 1 && n.stats.criticalSeen
   );
 }
 
@@ -578,10 +613,10 @@ async function sOffline() {
   const online2 = await waitFor(async () => (await tableNow(3)).is_online, 8000);
 
   // A node that freezes (connection still open, no readings): only the
-  // 15 s heartbeat sweep can notice.
+  // heartbeat sweep can notice, after SENSOR_STALE_SECONDS (30 s).
   node.hang();
   const tHang = Date.now();
-  const offline2 = await waitFor(async () => !(await tableNow(3)).is_online, 40000);
+  const offline2 = await waitFor(async () => !(await tableNow(3)).is_online, 50000);
   const hangAfter = ((Date.now() - tHang) / 1000).toFixed(0);
   node.resume();
   const online3 = await waitFor(async () => (await tableNow(3)).is_online, 8000);
@@ -590,9 +625,9 @@ async function sOffline() {
   record(
     "S9",
     "Node goes offline then back (power cut via Last Will, then a frozen node)",
-    "Dashboard shows offline/online correctly, no crash",
+    "Dashboard shows offline/online correctly (frozen node: offline after 30-35 s), no crash",
     `online ${Boolean(online1)}; power cut -> offline after ${offlineAfter}s (WS update ${wsOffline}); back online ${Boolean(online2)}; frozen -> offline after ~${hangAfter}s (sweep); back ${Boolean(online3)}; API alive ${alive}`,
-    Boolean(online1 && offline && wsOffline && online2 && offline2 && online3 && alive),
+    Boolean(online1 && offline && wsOffline && online2 && offline2 && Number(hangAfter) >= 29 && Number(hangAfter) <= 40 && online3 && alive),
     `started ${new Date(t0).toISOString()}`
   );
 }
@@ -718,7 +753,7 @@ async function sCalibration() {
     "Calibrated node: microphone reads 4.5 dB low, offset +4.5 dB set in the dashboard",
     "Stored/shown value = raw + 4.5 dB; raw value and firmware version visible",
     `offset saved ${set.status === 200}; node sent ${lastSent} dB -> raw_db ${raw}, shown ${t?.current_db} dB; firmware ${t?.sensor_status?.firmware_version}`,
-    set.status === 200 && raw === lastSent && Math.abs(t.current_db - (raw + 4.5)) < 0.01 && t.sensor_status.firmware_version === "1.1.0"
+    set.status === 200 && raw === lastSent && Math.abs(t.current_db - (raw + 4.5)) < 0.01 && t.sensor_status.firmware_version === "1.2.0"
   );
 }
 
@@ -771,6 +806,7 @@ async function main() {
     if (want("phone")) await sPhone();
     if (want("false")) await sFalseViolations();
     if (want("mldown")) await sMlDown();
+    if (want("mlslow")) await sMlSlow();
     if (want("repeat")) await sRepeatOffender();
     if (want("five")) await sFiveNodes();
     if (want("offline")) await sOffline();

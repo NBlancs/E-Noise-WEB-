@@ -8,12 +8,13 @@ export function generateVerificationToken() {
 }
 
 /**
- * Signs a login session. role is "admin" or "client". Admin tokens carry
- * the admin's token_version ("tv"): logging out bumps it, which revokes
- * every earlier token. Admin sessions use ADMIN_JWT_EXPIRES_IN (1 day).
+ * Signs a login session. role is "admin" or "client". Every token carries
+ * the account's token_version ("tv"): changing the password (and, for
+ * admins, logging out) bumps it, which revokes every earlier token of that
+ * account. Admin sessions use ADMIN_JWT_EXPIRES_IN (1 day).
  */
 export function signSession(id, role, { version = 0 } = {}) {
-  const payload = role === "admin" ? { sub: id, role, tv: version } : { sub: id, role };
+  const payload = { sub: id, role, tv: version };
   const expiresIn = role === "admin" ? env.adminJwtExpiresIn : env.jwtExpiresIn;
   return jwt.sign(payload, env.jwtSecret, { expiresIn, algorithm: "HS256" });
 }

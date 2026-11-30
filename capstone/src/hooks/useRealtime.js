@@ -1,26 +1,20 @@
-import { useEffect, useRef, useState } from "react";
-import { getWsUrl } from "../services/apiClient";
+import { useEffect, useRef } from "react";
+import { useRealtimeConnection } from "../context/RealtimeContext";
 
-// Real-time data for a page.
+// Real-time data for a page, over the tab's ONE shared WebSocket
+// (context/RealtimeContext.jsx, mounted in AppLayout).
 //
-// Prefers a WebSocket. The backend pushes a small event whenever MQTT
-// ingestion changes something:
-//   { type: "table:update", table }       one table's full live state
-//   { type: "incident:created", incident } a new incident row
-//
-// Two ways to consume them:
+// Two ways to consume the pushed events:
 // - onEvent(msg): the page merges the payload into its own state (no
-//   request made). This is what the live pages use: with 7 tables sending
-//   a reading every second, re-fetching everything on each message was
-//   7 requests per second.
-// - without onEvent: every event triggers a debounced re-fetch (fetcher ->
-//   onData), the old behaviour.
+//   request made). The live pages and the sidebar use this: with 7 tables
+//   sending a reading every second, re-fetching on each message was 7 full
+//   requests per second.
+// - without onEvent: every event triggers a debounced re-fetch.
 //
-// In both modes, fetcher() runs when the socket opens (to seed the page),
-// every `refreshInterval` ms while connected (to refresh derived numbers
-// such as 24 h stats and charts), and every `interval` ms while the socket
-// is down (polling fallback). Close code 4001 means the token was rejected:
-// the app signs out.
+// In both modes, fetcher() runs when the page opens and whenever the socket
+// (re)connects, every `refreshInterval` ms while connected (to refresh
+// derived numbers such as 24 h stats and charts), and every `interval` ms
+// while the socket is down (polling fallback).
 export function useRealtime({ fetcher, onData, onEvent, interval = 5000, refreshInterval = 60000, enabled = true }) {
   const savedFetcher = useRef(fetcher);
   const savedOnData = useRef(onData);
@@ -28,136 +22,52 @@ export function useRealtime({ fetcher, onData, onEvent, interval = 5000, refresh
   savedFetcher.current = fetcher;
   savedOnData.current = onData;
   savedOnEvent.current = onEvent;
-  const [connected, setConnected] = useState(false);
 
+  const live = useRealtimeConnection();
+  const connected = Boolean(live?.connected);
+  const subscribe = live?.subscribe;
+
+  // Pushed events.
+  useEffect(() => {
+    if (!enabled || !subscribe) return undefined;
+    let debounceTimer = null;
+    const unsubscribe = subscribe(msg => {
+      if (savedOnEvent.current) return savedOnEvent.current(msg);
+      // Coalesce bursts (several tables updating in the same second).
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => refetch(savedFetcher, savedOnData, () => false), 250);
+    });
+    return () => {
+      unsubscribe();
+      clearTimeout(debounceTimer);
+    };
+  }, [enabled, subscribe]);
+
+  // Fetch now (page opened, socket connected or dropped), then refresh slowly
+  // while connected, or poll while the socket is down.
   useEffect(() => {
     if (!enabled || !savedFetcher.current) return undefined;
     let cancelled = false;
-    let socket = null;
-    let pollId = null;
-    let refreshId = null;
-    let reconnectTimer = null;
-    let debounceTimer = null;
-    let reconnectDelay = 2000;
-
-    const refetch = async () => {
-      try {
-        const data = await savedFetcher.current();
-        if (!cancelled && data !== undefined) savedOnData.current?.(data);
-      } catch {
-        /* transient failure -- stay silent, next tick/event tries again */
-      }
-    };
-
-    const debouncedRefetch = () => {
-      // Coalesce bursts (e.g. several tables updating within the same
-      // second) into a single re-fetch instead of one per WS message.
-      clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(refetch, 250);
-    };
-
-    const startPolling = () => {
-      if (pollId) return;
-      refetch();
-      pollId = setInterval(refetch, interval);
-    };
-
-    const stopPolling = () => {
-      if (pollId) {
-        clearInterval(pollId);
-        pollId = null;
-      }
-    };
-
-    const startRefresh = () => {
-      if (refreshId || !refreshInterval) return;
-      refreshId = setInterval(refetch, refreshInterval);
-    };
-
-    const stopRefresh = () => {
-      if (refreshId) {
-        clearInterval(refreshId);
-        refreshId = null;
-      }
-    };
-
-    const scheduleReconnect = () => {
-      if (cancelled) return;
-      reconnectTimer = setTimeout(connectSocket, reconnectDelay);
-      reconnectDelay = Math.min(reconnectDelay * 1.5, 15000);
-    };
-
-    const connectSocket = () => {
-      if (cancelled) return;
-      try {
-        socket = new WebSocket(getWsUrl());
-      } catch {
-        startPolling();
-        scheduleReconnect();
-        return;
-      }
-
-      socket.onopen = () => {
-        if (cancelled) return;
-        reconnectDelay = 2000;
-        stopPolling();
-        startRefresh();
-        setConnected(true);
-        refetch(); // seed with current data the moment the socket is live
-      };
-
-      socket.onmessage = event => {
-        if (cancelled) return;
-        let msg;
-        try {
-          msg = JSON.parse(event.data);
-        } catch {
-          return;
-        }
-        if (msg.type !== "table:update" && msg.type !== "incident:created") return;
-        if (savedOnEvent.current) savedOnEvent.current(msg);
-        else debouncedRefetch();
-      };
-
-      socket.onclose = event => {
-        if (cancelled) return;
-        setConnected(false);
-        stopRefresh();
-        if (event?.code === 4001) {
-          // The server rejected the token: sign out everywhere in this tab.
-          window.dispatchEvent(new Event("enoise:auth-expired"));
-          return;
-        }
-        startPolling(); // keep the page live even while the socket is down
-        scheduleReconnect();
-      };
-
-      socket.onerror = () => {
-        socket?.close();
-      };
-    };
-
-    connectSocket();
-
+    const run = () => refetch(savedFetcher, savedOnData, () => cancelled);
+    run();
+    const every = connected ? refreshInterval : interval;
+    const id = every ? setInterval(run, every) : null;
     return () => {
       cancelled = true;
-      stopPolling();
-      stopRefresh();
-      clearTimeout(debounceTimer);
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (socket?.readyState === WebSocket.CONNECTING) {
-        // Closing a socket that is still connecting prints a browser warning
-        // (happens in development, where React runs effects twice). Close it once it opens.
-        socket.onopen = () => socket.close();
-        socket.onclose = null;
-        socket.onerror = null;
-      } else {
-        socket?.close();
-      }
+      if (id) clearInterval(id);
     };
-  }, [enabled, interval, refreshInterval]);
+  }, [enabled, connected, interval, refreshInterval]);
 
-  return { connected };
+  return { connected: enabled && connected };
+}
+
+async function refetch(savedFetcher, savedOnData, isCancelled) {
+  try {
+    const data = await savedFetcher.current();
+    if (!isCancelled() && data !== undefined) savedOnData.current?.(data);
+  } catch {
+    /* transient failure -- stay silent, the next tick or event tries again */
+  }
 }
 
 // Merge helpers for setData(prev => ...). They return undefined when nothing
@@ -178,4 +88,14 @@ export function prependIncident(data, incident) {
   if (!data?.incidents) return undefined;
   if (data.incidents.some(i => i.id === incident.id)) return data;
   return { ...data, incidents: [incident, ...data.incidents] };
+}
+
+/** An incident changed (a late label decided it): replace it, or add it if new. */
+export function upsertIncident(data, incident) {
+  if (!data?.incidents) return undefined;
+  const index = data.incidents.findIndex(i => i.id === incident.id);
+  if (index === -1) return { ...data, incidents: [incident, ...data.incidents] };
+  const incidents = data.incidents.slice();
+  incidents[index] = incident;
+  return { ...data, incidents };
 }

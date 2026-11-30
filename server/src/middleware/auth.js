@@ -40,6 +40,8 @@ export const requireClient = asyncHandler(async (req, res, next) => {
   const client = await clientsModel.findById(payload.sub);
   if (!client || !client.is_active) throw unauthorized("Account no longer exists.");
   if (!client.email_verified) throw forbidden("Email verification required.");
+  // Issued before the last password change: revoked.
+  if ((payload.tv ?? 0) !== (client.token_version ?? 0)) throw unauthorized("Session expired or invalid. Please sign in again.");
   req.client = clientsModel.publicClient(client);
   req.clientId = client.id;
   next();

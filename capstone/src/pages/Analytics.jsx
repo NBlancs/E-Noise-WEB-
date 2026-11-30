@@ -11,6 +11,7 @@ import { exportsApi } from "../services/exports";
 import { useToast } from "../context/ToastContext";
 import { ML_CATEGORIES, READINGS_RETENTION_NOTE } from "../constants";
 import { rangeParams, viewerTimezone } from "../utils/dates";
+import { DB_UNIT } from "../utils/formatting";
 
 const RANGES = [
   { value: "today", label: "Today" },
@@ -52,7 +53,7 @@ export default function Analytics() {
             <MetricCard label="Total incidents" value={data.total_incidents} icon="ti-list" iconClass="ico-a" />
             <MetricCard label="Most affected table" value={data.most_affected_table ?? "--"} icon="ti-table" iconClass="ico-r" />
             <MetricCard label="Busiest day" value={data.peak_day ?? "--"} icon="ti-calendar" iconClass="ico-b" />
-            <MetricCard label="Average noise" value={data.avg_daily_db != null ? Number(data.avg_daily_db).toFixed(1) : "--"} unit="dB" icon="ti-chart-bar" iconClass="ico-g" />
+            <MetricCard label="Average noise" value={data.avg_daily_db != null ? Number(data.avg_daily_db).toFixed(1) : "--"} unit={DB_UNIT} icon="ti-chart-bar" iconClass="ico-g" />
           </div>
         )}
       </AsyncSection>

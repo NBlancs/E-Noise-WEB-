@@ -28,12 +28,13 @@ test("a loud table reports its streak progress", async () => {
   assert.equal(new Date(t.monitoring.since).getTime(), start.getTime());
   assert.equal(t.monitoring.required_seconds, 10);
   assert.equal(t.monitoring.label_count, 0);
-  assert.equal(t.monitoring.waiting_for_label, false, "ML is down, so nothing to wait for");
   assert.equal(t.monitoring.decided, false);
+  assert.equal(t.monitoring.awaiting_label, false);
+  assert.equal("waiting_for_label" in t.monitoring, false, "the engine never waits for the classifier");
 
   await appendStreakLabel(table.id, { category: "Mobile Phone Noise", confidence: 0.9, top_class: "Ringtone", at: new Date().toISOString() });
   t = (await api().get(`/api/tables/${table.id}`).set(auth)).body.table;
-  assert.equal(t.monitoring.required_seconds, 4, "a phone label shortens the required time");
+  assert.equal(t.monitoring.required_seconds, 10, "a phone label no longer shortens the required time");
   assert.equal(t.monitoring.label_count, 1);
 
   await ingestTelemetry("NODE-PROG", { db_level: 40 });

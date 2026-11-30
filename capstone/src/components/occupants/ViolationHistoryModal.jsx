@@ -1,7 +1,7 @@
 import { Modal } from "../common/Modal";
 import { DataTable } from "../common/DataTable";
 import { LoadingState, EmptyState, ErrorState } from "../common/UiStates";
-import { formatDateTime, formatDb } from "../../utils/formatting";
+import { DB_UNIT, formatDateTime, formatDb } from "../../utils/formatting";
 
 export function ViolationHistoryModal({ open, occupant, violations, loading, error, onRetry, onClose }) {
   const columns = [
@@ -9,7 +9,7 @@ export function ViolationHistoryModal({ open, occupant, violations, loading, err
     { key: "created_at", label: "Date", render: v => formatDateTime(v.created_at) },
     { key: "table_number", label: "Table", render: v => `Table ${v.table_number}` },
     { key: "category", label: "Category", render: v => v.category || "--" },
-    { key: "db_level", label: "dB", numeric: true, render: v => formatDb(v.db_level) },
+    { key: "db_level", label: DB_UNIT, numeric: true, render: v => formatDb(v.db_level) },
     { key: "incident_id", label: "Incident", render: v => <span className="mono">#{v.incident_id}</span> }
   ];
 

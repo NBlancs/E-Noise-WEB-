@@ -4,9 +4,15 @@
 a file in the repo.** They go only into the Neon/Render/Vercel/Brevo dashboards
 and your PowerShell window.
 
-Current production (2026-11-25): Render (Singapore) and Vercel
-(https://e-noise-web.vercel.app) run the **old `main`**. `enoise-prod` was
-migrated with the **old 017** (data only). Login and Brevo email work.
+> **Update (2026-12-01):** `deploy-prep` is merged and live, with migrations
+> 001–018 on `enoise-prod` and `enoise-dev`. To put the `defense-fixes`
+> branch live (migration 019, Render settings, firmware 1.2.0), follow
+> **docs/PRODUCTION_UPDATE.md**. The sections below are kept as the history of
+> the first deployment.
+
+Production on 2026-11-25 (before the `deploy-prep` merge): Render (Singapore) and Vercel
+(https://e-noise-web.vercel.app) ran the **old `main`**. `enoise-prod` was
+migrated with the **old 017** (data only). Login and Brevo email worked.
 
 ---
 

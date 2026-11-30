@@ -3,7 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- No zoom on phones. iOS Safari ignores user-scalable=no for pinch zoom;
+         the 16px form fields (styles.css) are what stop it zooming into inputs. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
     <title>E-Noise - Study Hub Noise Monitor</title>
     <meta name="description" content="Noise monitoring dashboard for study-hub tables." />
     <meta name="referrer" content="no-referrer" />

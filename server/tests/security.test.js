@@ -112,5 +112,5 @@ test("admin sessions last one day; client sessions keep JWT_EXPIRES_IN", async (
 
   const client = jwt.decode(signSession(1, "client"));
   assert.equal(client.exp - client.iat, 7 * 24 * 60 * 60);
-  assert.equal(client.tv, undefined, "clients have no token_version");
+  assert.equal(client.tv, 0, "client tokens carry token_version too (migration 019)");
 });

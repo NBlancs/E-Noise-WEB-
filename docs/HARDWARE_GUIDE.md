@@ -1,4 +1,4 @@
-Iamona whole otherlevel could you lethimguesshe didn'talwaysme betterdoallI can just toshow youspecialsecond andshow up thatholdsmeasyellowin thefight got uphestarted looking at youonsick don't know what to sayitmugs# E-Noise Hardware Build Guide
+# E-Noise Hardware Build Guide
 
 This guide is for the current firmware in `firmware/enoise_node/enoise_node.ino` and a NodeMCU-32S style, 38-pin ESP-32S V1.1 board with USB-C. The board orientation and breadboard fit below are based on your photo/description and are **unverified: confirm on the bench**. The sketch compiled, but compilation does not prove hardware operation.
 
@@ -7,7 +7,7 @@ This guide is for the current firmware in `firmware/enoise_node/enoise_node.ino`
 1. A NodeMCU-32S style ESP32 reads a MAX9814 microphone on GPIO34.
 2. Eleven GPIOs drive five green, three yellow, two red, and one blinking critical LED through individual resistors.
 3. The node estimates a sound level about once a second and sends telemetry over Wi-Fi and MQTT.
-4. The backend sends the LED state on each accepted telemetry reading, retained at QoS 1.
+4. The backend sends the LED state on each accepted telemetry reading (QoS 1, not retained, with a send time `ts`; firmware 1.2.0 ignores a command older than 15 s).
 5. After its critical confirmation logic, the backend commands the critical LED state; firmware supplies the blink.
 6. A requested one-second audio clip is published as WAV from RAM and discarded; the firmware does not store it persistently.
 
@@ -55,7 +55,7 @@ The pin positions below agree with the published Ai-Thinker NodeMCU-32S 38-pin p
 | GND | — | Left, 14 | N0+13 | Left blue rail / MAX9814 GND | Ground | Connect this rail to ESP32 GND |
 | GND | — | Right, 1 or 7 | N0 or N0+6 | Right blue rail | Ground | Connect separately to ESP32 GND |
 
-Firmware constants are MIC 34; green `{4,5,18,19,21}`; yellow `{22,23,32}`; red `{25,26}`; critical 27; failsafe 30 seconds (`enoise_node.ino:78–89`).
+Firmware constants are MIC 34; green `{4,5,18,19,21}`; yellow `{22,23,32}`; red `{25,26}`; critical 27; LEDs off after 30 s without an MQTT connection, and after 30 s without an LED command (`LED_FAILSAFE_MS`, `MQTT_LOST_LEDS_OFF_MS` in `enoise_node.ino`).
 
 ### Board drawings
 
@@ -327,7 +327,8 @@ Perform tests in order. Serial output wording can vary slightly with current fir
 | h | Physical critical confirmation | Keep the real sound at/above the table's critical threshold through the backend's 10-second confirmation; confirm the critical bulb is commanded and blinks. Do not use simulator telemetry for this physical test. |
 | i | Audio | On request, look for `[audio] capture took N us (target 1000000)`; about 1,000,000 is the target, above about 1,050,000 suggests analogRead is too slow for 16 kHz. Check heap before/after capture and `Published 32044 bytes`. Broker and backend acceptance are **unverified: confirm on the bench**. |
 | j | Unplug / Last Will | With node powered and connected, remove power without a graceful disconnect; backend/dashboard should mark it offline through the will. |
-| k | 30-second LED failsafe | Keep node powered and online; stop the backend server so it sends no LED commands. Watch the LEDs go dark after about 30 seconds. Restart backend; next telemetry is handled and LED state is published again, so watch them recover. The backend publishes on every accepted telemetry reading (`server/src/services/telemetryService.js:51–53`) and retained QoS 1 (`server/src/mqtt/mqttClient.js:96–99`). |
+| k | 30-second LED rules (firmware 1.2.0) | (1) Keep the node powered; switch the Wi-Fi router or hotspot off. The LEDs go dark about 30 s later (no MQTT connection). Switch it back on: the LEDs stay dark until the next reading's fresh command (about 1 s after reconnecting), never an old state. (2) Keep the node online; stop the backend so it sends no LED commands: the LEDs go dark after about 30 s. The backend publishes the LED state on every accepted telemetry reading (`publishLedState` in `server/src/mqtt/mqttClient.js`, not retained). **Untested on real hardware.** |
+| l | Watchdog (firmware 1.2.0) | Serial shows no `task_wdt` reset during normal use, including Wi-Fi loss and audio capture. A reset would print `Task watchdog got triggered` and the node restarts by itself. **Untested on real hardware.** |
 
 For dashboard-only simulation, use the virtual node in `tools/simulator/` (see its README), e.g. `node virtual-node.js --node SIM-ONLY --scenario talking`. It publishes exactly what the firmware publishes (`{"db_level":...}` once a second, retained status with a Last Will, WAV clips on request). Use an ID/table reserved for simulation and with no real device publishing, or power off the real node first: two publishers with the same node ID would mix their readings.
 

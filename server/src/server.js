@@ -21,11 +21,11 @@ server.listen(env.port, () => {
 });
 
 // One line per optional feature that is off or misconfigured, so the Render
-// log says right away why loud events are UNVERIFIED or emails don't arrive.
+// log says right away why incidents stay UNVERIFIED or emails don't arrive.
 // (MQTT logs its own line in connectMqtt.)
 function logOptionalFeatures() {
   if (!env.mlServiceUrl) {
-    console.warn("[ml] ML_SERVICE_URL is not set: classification is off, so every sustained loud event is logged as UNVERIFIED (no strikes).");
+    console.warn("[ml] ML_SERVICE_URL is not set: classification is off. Incidents are still recorded, as UNVERIFIED (no strike until an admin confirms one).");
   } else {
     console.log(`[ml] Classifier at ${new URL(env.mlServiceUrl).host}${env.mlApiKey ? " (with API key)" : " (no API key)"}.`);
   }
@@ -42,10 +42,11 @@ function logOptionalFeatures() {
 // Starts MQTT ingestion from the sensor nodes (or skips it with a warning).
 connectMqtt();
 
-// Every 15 s, mark sensors that went silent as offline. A database outage
-// only logs a warning; the next run tries again. Skipped while no node has
-// sent anything (sweepNeeded), so Neon can sleep when the nodes are off.
-const SENSOR_SWEEP_MS = 15000;
+// Every 5 s, mark sensors silent for SENSOR_STALE_SECONDS (30) as offline,
+// so a dead node shows as offline 30-35 s after its last reading. A database
+// outage only logs a warning; the next run tries again. Skipped while no node
+// has sent anything (sweepNeeded), so Neon can sleep when the nodes are off.
+const SENSOR_SWEEP_MS = 5000;
 async function runSensorSweep() {
   if (!sweepNeeded()) return;
   const startedAt = Date.now();

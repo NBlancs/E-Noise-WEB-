@@ -23,17 +23,30 @@ rules) → **models** (the only place with SQL). Input checks are in
 `utils/passwords.js` (bcrypt), `utils/tokens.js` (JWT), `utils/verifyAdminToken.js`,
 `middleware/auth.js`, `middleware/rateLimits.js`. Fallback: `server/scripts/create-admin.js`.
 
-- **Admins** register at `/register`. That only works with the invite code
+- **The website starts at the client login** (`/`). Admins sign in at
+  `/admin/login` (small "Admin login" link on the client login page). The
+  page rules are in `capstone/src/utils/routes.js`: a signed-in user goes
+  straight to their own dashboard, and a client who types an admin address
+  (or the reverse) is sent back to their own dashboard. The server checks
+  the role on every request anyway.
+- **Admins** register at `/admin/register`. That only works with the invite code
   `ADMIN_SIGNUP_CODE` (compared in constant time). After registering, they
   must click the emailed link before they can sign in.
 - **Occupants** create their own accounts. They give name, email and consent
   at `/client/register`, get an email link, and set their password on that
   page. Admins cannot create occupants (there is no such endpoint).
+- **One email, two accounts.** Admins (`admins` table) and clients
+  (`occupants` table) are separate records, so the same email can have an
+  admin account and a client account, each with its own password and its
+  own verification link. The role comes from the account, never the email.
+- **Changing a password** (Profile pages) needs the current password, no
+  email. It signs out every other session of that account (`token_version`,
+  migrations 016 and 019); the current session gets a fresh token.
 - Passwords are stored only as **bcrypt hashes** (cost 10). A login with an
   unknown email still runs a bcrypt check, so you can't tell from the timing
   which emails exist.
 - A successful login returns a **signed JWT** (HS256, 1 day for admins, 7 days
-  for occupants). The browser keeps it in localStorage and sends it as
+  for occupants) with the role and the account's `token_version`. The browser keeps it in localStorage and sends it as
   `Authorization: Bearer ...`.
 - `requireAuth` lets only verified, enabled **admins** through (client tokens get
   403). `requireClient` lets only clients through, and always uses the id
@@ -72,15 +85,18 @@ rules) → **models** (the only place with SQL). Input checks are in
   readings).
 - **Online/offline:** a node publishes a retained `{"online":true}` and leaves
   `{"online":false}` as its MQTT *Last Will*, so the broker reports a power cut.
-  If a node just goes silent, `sweepStaleSensors` (every 15 s, `server.js`)
-  marks it offline after `SENSOR_STALE_SECONDS` (15 s). Once every node has been
+  If a node just goes silent, `sweepStaleSensors` (every 5 s, `server.js`)
+  marks it offline after `SENSOR_STALE_SECONDS` (30 s). Every admin page then
+  shows an "offline" alert listing the node (`AppLayout.jsx`). Going offline
+  also clears the critical bulb flag, so an offline table never shows
+  "VIOLATION". Once every node has been
   silent that long and been marked offline, the sweep stops querying the
   database (`sweepNeeded`), so Neon can sleep while the nodes are off.
 
 ## 3. Noise thresholds, LEDs and the duration rule
 
 **Files:** `utils/ledLogic.js`, `services/telemetryService.js` (`runConfirmationEngine`),
-`utils/violationRules.js` (`categoryDurationSeconds`), `services/thresholdsService.js`,
+`utils/violationRules.js`, `services/thresholdsService.js`,
 `config/thresholdDefaults.js`, `components/thresholds/ThresholdCard.jsx`,
 `pages/Thresholds.jsx`.
 
@@ -91,18 +107,21 @@ rules) → **models** (the only place with SQL). Input checks are in
   steps from a quiet floor (50 dB) up to warning, yellow 1–3 between warning and
   critical, 1 red at critical and 2 red at critical + 5 dB (provisional band
   edges, `LED_GREEN_FLOOR_DB` / `LED_RED_STEP_DB`). The API sends that pattern
-  back to the node on `enoise/<node>/led`. **The node never decides its own
-  LEDs.**
+  back to the node on `enoise/<node>/led` (not retained, with its send time
+  `ts`). **The node never decides its own LEDs.** Firmware 1.2.0 turns them
+  off after 30 s without an MQTT connection and ignores a command older than
+  15 s, so it never shows an old state after reconnecting.
 - A reading at or above critical starts a **loud streak**. Dips of up to 2 s
   don't end it; a silence of more than 5 s throws it away.
-- The streak is only judged after it lasted **`confirmation_seconds`** (10 s by
-  default; 4 s once a confident phone ring was heard). That is the panel's
+- When the streak has lasted the table's **`confirmation_seconds`** (10 s by
+  default, at least 1) an **incident is recorded at once**. Nothing else
+  decides that: not the classifier, not the label. That is the panel's
   duration rule: door slams, coughs, horns and passing trucks are over long
-  before that, so they never become events.
+  before that, so they never become incidents.
 - The streak's state lives in the `sensor_status` row, so an API restart
   doesn't lose it.
 
-## 4. Sound classification (ML verification)
+## 4. Sound classification (decides the strike, never the incident)
 
 **Files:** `services/telemetryService.js` (`maybeRequestAudio`, `ingestAudioClip`) →
 `mqtt/mqttClient.js` (`requestAudioClip`) → firmware `captureAndPublishAudio` →
@@ -110,8 +129,8 @@ rules) → **models** (the only place with SQL). Input checks are in
 `ml-service/category_mapping.py` → `models/sensorStatusModel.js` (`appendStreakLabel`) →
 `utils/violationRules.js` (`decideVerdict`).
 
-- When a loud streak starts (and every 5 s while it lasts), the API asks that
-  node for a 1-second audio clip. The node records it at 16 kHz and sends it as
+- When a table reaches the critical level (a loud streak starts), and every
+  5 s while it lasts, the API asks that node for a 1-second audio clip. The node records it at 16 kHz and sends it as
   a WAV file on `enoise/<node>/audio`.
 - A clip is only accepted within 10 s of the API's own request. It is
   forwarded to the ML service with the shared `X-API-Key`, and **never
@@ -120,13 +139,20 @@ rules) → **models** (the only place with SQL). Input checks are in
   the classes to our five categories with an explicit list: Loud Conversation
   (speech, shouting, laughter), Mobile Phone Noise, Music, Impact Noise,
   Ambient Baseline.
-- `decideVerdict` looks at every label from the streak. No label or only
-  unsure labels (below `MIN_CONFIDENCE` 0.5) → **UNVERIFIED**. A strict majority
-  of violation categories → **CONFIRMED**. Anything else (door, cough, traffic,
-  typing) → **IGNORED**.
-- If the ML service is down (the API pings it every 30 s), the API doesn't wait
-  for a label: the event is UNVERIFIED, so **no strike**. The dashboard shows an
-  "ML service offline" badge.
+- When the incident is recorded, `decideVerdict` looks at the labels that
+  arrived so far. No label, or only unsure ones (below `MIN_CONFIDENCE` 0.5)
+  → **UNVERIFIED** (shown as "Unverified"). A strict majority of violation
+  categories → **CONFIRMED** ("Violation"). Anything else (door, cough,
+  traffic, typing) → **IGNORED** ("Not a violation"). A tie is not a violation.
+- **Late labels:** an UNVERIFIED incident still takes labels that arrive while
+  the noise lasts and up to 15 s after it ends (`applyLateLabel`,
+  `LATE_LABEL_SECONDS`). A usable label then makes it CONFIRMED (strike; the
+  critical bulb only if the noise is still going) or IGNORED. Dashboards get
+  `incident:updated`. CONFIRMED and IGNORED incidents are only changed by an
+  admin.
+- If the ML service is down or slow, nothing waits for it: the incident is
+  still recorded, as UNVERIFIED, so **no strike** until a label arrives or an
+  admin confirms it. The dashboard shows an "ML service offline" badge.
 
 ## 5. Violations and strikes
 
@@ -137,10 +163,10 @@ rules) → **models** (the only place with SQL). Input checks are in
 (`VIOLATION_CATEGORIES`); dashboard `pages/IncidentLogs.jsx`,
 `components/incidents/ConfirmViolationModal.jsx`.
 
-- Every judged streak becomes an **incident**: CONFIRMED, IGNORED or UNVERIFIED,
+- Every streak that lasted the confirmation time becomes an **incident**: CONFIRMED, IGNORED or UNVERIFIED,
   with its peak dB, duration, YAMNet's top class and the reason it was
   filtered. IGNORED/UNVERIFIED appear under Incident Logs → Filtered for review.
-- Only a **CONFIRMED** incident decided while the noise is still going lights
+- Only a **CONFIRMED** incident while the noise is still going lights
   the **critical bulb** (the 11th LED) and the "VIOLATION" badge. The level
   badge only says QUIET / ELEVATED / LOUD.
 - The person blamed is whoever was **assigned to that table when the streak
@@ -209,10 +235,13 @@ browser `services/apiClient.js` (`getWsUrl`) → `hooks/useRealtime.js` →
   token closes the socket with code 4001, which signs the dashboard out. Logs
   hide the token.
 - After each reading the server pushes `table:update` (that table's full live
-  state), and after each decision `incident:created`. Pages merge these into
-  what they show.
-- `useRealtime` reconnects by itself, falls back to polling while the socket is
-  down, and refetches everything on connect and every 60 s, so a missed message
+  state), after each recorded incident `incident:created`, and after a late
+  label `incident:updated`. Pages merge these into what they show; nothing
+  re-fetches per reading.
+- One WebSocket per browser tab (`context/RealtimeContext.jsx`, mounted in
+  the admin layout); the sidebar and every page share it through
+  `useRealtime`. It reconnects by itself, pages poll while it is down, and
+  everything is re-fetched on connect and every 60 s, so a missed message
   can't leave the screen wrong for long.
 
 ## 9. Email
@@ -234,7 +263,7 @@ browser `services/apiClient.js` (`getWsUrl`) → `hooks/useRealtime.js` →
 ## 10. Start-up, configuration and database
 
 **Files:** `server.js`, `app.js`, `config/env.js`, `config/thresholdDefaults.js`,
-`config/db.js`, `config/dbConfig.js`; `server/db/migrate.js`, `migrations/001-018`,
+`config/db.js`, `config/dbConfig.js`; `server/db/migrate.js`, `migrations/001-019`,
 `seed-tables.js`, `seed.js`.
 
 - `env.js` reads every setting once. In production it **refuses to start**

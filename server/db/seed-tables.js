@@ -1,7 +1,7 @@
 // Creates the 7 Studify tables (2nd floor, one sensor node per table):
 //   table 1..7 -> NODE-001..NODE-007, default thresholds
 //   (DEFAULT_WARNING_THRESHOLD / DEFAULT_CRITICAL_THRESHOLD, 68 / 75 dB,
-//   provisional until calibration), 10 s confirmation, table 7 PAUSED.
+//   provisional until calibration), 10 s confirmation, all AVAILABLE.
 // Nothing else: no accounts, no occupants, no readings, no incidents.
 // (`npm run db:seed` is the separate demo seed with fake people and history.)
 //
@@ -22,7 +22,7 @@ export const STUDIFY_TABLES = [1, 2, 3, 4, 5, 6, 7].map(n => ({
   table_number: n,
   sensor_node_id: `NODE-${String(n).padStart(3, "0")}`,
   description: "Studify Study Hub - 2nd floor",
-  status: n === 7 ? "PAUSED" : "AVAILABLE"
+  status: "AVAILABLE"
 }));
 
 /**

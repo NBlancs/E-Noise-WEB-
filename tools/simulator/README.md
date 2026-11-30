@@ -53,14 +53,22 @@ This command:
 The table of results goes to `results/latest.md`, and the API's log to
 `results/server.log`. To run only some scenarios, use
 `node run-scenarios.js --only quiet,talking`. Scenario groups: `quiet`, `spike`,
-`talking`, `shout`, `phone`, `false`, `mldown`, `repeat`, `five`, `offline`,
+`talking`, `shout`, `phone`, `false`, `mldown`, `mlslow`, `repeat`, `five`, `offline`,
 `malformed`, `restart`, `retention`, `calibration`.
 
 Other settings: `SIM_PG_URL` (default `postgresql://enoise@127.0.0.1:5433`) and `SIM_DB`
 (default `enoise_sim`).
 
 The runner sets one test-only shortcut: `VIOLATION_COOLDOWN_SECONDS=3`, instead of
-120 s, so that tables can be reused quickly.
+120 s, so that tables can be reused quickly. It uses the real offline timeout
+(`SENSOR_STALE_SECONDS=30`).
+
+What the scenarios check (the incident rule since `defense-fixes`): an incident
+is recorded when a table stays at or above critical for 10 s, whatever the
+classifier says; the label only decides the strike (S3, S4a/b violation; S5d/e
+"not a violation"; S5f, S6 "Unverified"; S6b a late label turns an Unverified
+incident into a violation; S6 an admin confirms one by hand). S4c: an 8 s phone
+ring is no incident any more (the 4 s phone shortcut was removed).
 
 ## Run it by hand (for a demo)
 
@@ -108,7 +116,7 @@ them (`GGGGG YYY RR C`, a dot = off), then the sound it is playing.
 | `quiet` | Studify baseline: steady traffic about 60 dB, a slow swell every 25 s |
 | `spike` | 4 s of talking at about 85 dB (shorter than the 10 s threshold) |
 | `talking` / `shouting` / `laughing` / `music` | 18 s at about 85 / 92 / 84 / 88 dB |
-| `phone` | 8 s ringtone at about 80 dB (phone rule: 4 s) |
+| `phone` | 8 s ringtone at about 80 dB (shorter than the 10 s rule: no incident) |
 | `door_slam`, `false_mix` | 1-2 s door slam, chair scrape, cough, dropped object |
 | `truck`, `horn` | a truck passing (7 s, peak 80 dB), a horn (2 s, 88 dB) |
 | `construction`, `traffic_jam` | 15 s of loud sound that is not a violation sound |
@@ -126,7 +134,12 @@ RIFF chunk. `mock-ml.js` reads it and answers what YAMNet plus
 (Ambient Baseline).
 
 To simulate the ML service being off, send
-`POST /__control {"mode":"down"}` to the mock, or just stop it.
+`POST /__control {"mode":"down"}` to the mock, or just stop it. To simulate a
+slow laptop or tunnel, send `POST /__control {"delayMs":12000}` (answers 12 s late).
+
+The virtual node behaves like firmware 1.2.0: it ignores LED commands older
+than 15 s (by their `ts`) and switches its LEDs off after 30 s without an MQTT
+connection or without an LED command.
 
 ## Files
 

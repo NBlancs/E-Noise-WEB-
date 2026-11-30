@@ -1,6 +1,6 @@
 import { DataTable } from "../common/DataTable";
-import { formatDateTime, formatDb, formatPercent, tableLabel } from "../../utils/formatting";
-import { FILTER_REASON_LABELS } from "../../constants";
+import { DB_UNIT, formatDateTime, formatDb, formatPercent, tableLabel } from "../../utils/formatting";
+import { FILTER_REASON_LABELS, INCIDENT_STATUS_LABELS } from "../../constants";
 
 const STATUS_BADGE = { CONFIRMED: "badge-crit", MONITORING: "badge-warn", DISMISSED: "badge-neu", IGNORED: "badge-neu", UNVERIFIED: "badge-warn" };
 
@@ -31,10 +31,10 @@ export function IncidentTable({ incidents, mode = "violations", busyId, onEdit, 
         </span>
       )
     },
-    { key: "db_level", label: "Peak dB", numeric: true, render: i => formatDb(i.peak_db ?? i.db_level) },
+    { key: "db_level", label: `Peak ${DB_UNIT}`, numeric: true, render: i => formatDb(i.peak_db ?? i.db_level) },
     { key: "duration", label: "Duration", numeric: true, render: i => (i.duration_seconds != null ? `${i.duration_seconds}s` : "--") },
     { key: "confidence", label: "Confidence", render: i => <Confidence value={i.confidence} /> },
-    { key: "status", label: "Status", render: i => <span className={`badge ${STATUS_BADGE[i.status] || "badge-neu"}`}>{i.status}</span> },
+    { key: "status", label: "Status", render: i => <span className={`badge ${STATUS_BADGE[i.status] || "badge-neu"}`}>{INCIDENT_STATUS_LABELS[i.status] || i.status}</span> },
     {
       key: "actions",
       label: "Actions",

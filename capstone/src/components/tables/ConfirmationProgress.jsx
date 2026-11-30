@@ -1,8 +1,9 @@
 import { secondsSince, useTick } from "../../hooks/useTick";
 
-// Progress of a loud streak: "Loud for 6/10 s", then "Checking sound
-// type..." while the server waits for the classifier, then the verdict.
-// `monitoring` is the table's monitoring block from the API.
+// Progress of a loud streak: "Loud for 6/10 s"; at the confirmation time
+// the incident is recorded at once (the classifier never delays it), then
+// "Recorded, waiting for sound label" while an Unverified incident can
+// still get a late label. `monitoring` is the table's monitoring block.
 export function ConfirmationProgress({ table, compact = false }) {
   const now = useTick(500);
   const m = table.monitoring;
@@ -13,12 +14,14 @@ export function ConfirmationProgress({ table, compact = false }) {
   const critical = Boolean(table.led_state?.critical);
 
   if (m.decided) {
-    return critical ? null : <div className={`confirm-progress ${compact ? "compact" : ""}`}><span className="confirm-text muted">Logged for review, still loud</span></div>;
+    if (critical) return null;
+    const text = m.awaiting_label ? "Incident recorded, waiting for sound label" : "Incident recorded (not a violation), still loud";
+    return <div className={`confirm-progress ${compact ? "compact" : ""}`}><span className="confirm-text muted">{text}</span></div>;
   }
 
   const sustained = elapsed >= required;
   const percent = required ? Math.min(100, Math.round((elapsed / required) * 100)) : 100;
-  const text = sustained ? (m.waiting_for_label ? "Checking sound type..." : "Deciding...") : `Loud for ${elapsed}/${required} s`;
+  const text = sustained ? "Recording incident..." : `Loud for ${elapsed}/${required} s`;
 
   return (
     <div className={`confirm-progress ${compact ? "compact" : ""}`} role="status" aria-live="polite">

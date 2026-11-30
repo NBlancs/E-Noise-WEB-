@@ -1,25 +1,26 @@
-// Pure rules that decide whether a loud streak was a violation, from the
-// ML labels collected while it lasted. No database access here, so the
+// Pure rules that decide whether a recorded incident earns a strike, from
+// the ML labels collected while it lasted. No database access here, so the
 // rules are easy to test and to explain.
 //
-// The dB level only says "something was loud". The label decides whether
-// that loud thing counts: only VIOLATION_CATEGORIES become CONFIRMED
-// incidents (strike, critical bulb). Everything else is logged for review.
+// WHETHER an incident is recorded never depends on these labels: a streak at
+// or above the critical threshold that lasts the table's
+// confirmation_seconds is always recorded (telemetryService.js). The labels
+// only decide what it is: only VIOLATION_CATEGORIES become CONFIRMED (strike,
+// critical bulb). No usable label = UNVERIFIED; any other sound = IGNORED
+// ("not a violation"). An admin can still confirm either one by hand.
 import { env } from "../config/env.js";
 import { ML_CATEGORIES, VIOLATION_CATEGORIES } from "../data/constants.js";
 
 export { VIOLATION_CATEGORIES };
 
-// PLACEHOLDER: tune with labelled recordings from the study hub.
+// A label is only usable at or above this confidence (0-1). Below it, it
+// counts as no label (UNVERIFIED). PLACEHOLDER: tune with labelled
+// recordings from the study hub.
 export const MIN_CONFIDENCE = env.minConfidence;
 
-// After the sustained time, the engine waits this long (seconds) for a
-// first label, but only while the ML service answers.
-export const LABEL_WAIT_SECONDS = 8;
-
-// Sustained time per category, in seconds, when shorter than the table's
-// confirmation_seconds. Phone rings are short bursts. PLACEHOLDER value.
-export const CATEGORY_CONFIRMATION_SECONDS = { "Mobile Phone Noise": env.phoneConfirmationSeconds };
+// An UNVERIFIED incident still takes labels that arrive while its streak
+// lasts and up to this many seconds after it ends (clips still in flight).
+export const LATE_LABEL_SECONDS = 15;
 
 const result = (verdict, status, filter_reason, best) => ({
   verdict,
@@ -75,20 +76,4 @@ export function decideVerdict(labels, { minConfidence = MIN_CONFIDENCE, violatio
 
   const other = confident.filter(l => !violationCategories.includes(l.category));
   return result("IGNORED", "IGNORED", "non_violation_category", representative(other.length ? other : confident));
-}
-
-/**
- * How long a streak must last before it is decided: the table's
- * confirmation_seconds, or a shorter per-category time when a confident
- * label of that category has already arrived (e.g. a phone ring).
- */
-export function categoryDurationSeconds(table, labels, overrides = CATEGORY_CONFIRMATION_SECONDS, { minConfidence = MIN_CONFIDENCE } = {}) {
-  const base = Number(table.confirmation_seconds);
-  let seconds = base;
-  for (const label of Array.isArray(labels) ? labels : []) {
-    if (!isKnown(label) || Number(label.confidence) < minConfidence) continue;
-    const override = overrides[label.category];
-    if (override != null) seconds = Math.min(seconds, override);
-  }
-  return Math.min(seconds, base);
 }

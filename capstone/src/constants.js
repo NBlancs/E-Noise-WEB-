@@ -21,7 +21,7 @@ export const DB_CALIBRATED = false;
 
 // A table that reported within this many seconds is "live"; after that the
 // LEDs dim and the card says "No data for Xs" (the server marks it offline
-// after SENSOR_STALE_SECONDS, default 15).
+// after SENSOR_STALE_SECONDS, default 30, and the admin pages show an alert).
 export const STALE_AFTER_SECONDS = 5;
 
 // Physical LED configuration: 5 green, 3 yellow, 2 red, 1 critical.
@@ -32,18 +32,29 @@ export const LED_CONFIG = { green: 5, yellow: 3, red: 2, critical: 1 };
 export const BAN_VIOLATION_THRESHOLD = 3;
 
 // Shown next to readings. Keep in sync with NOISE_READINGS_RETENTION_DAYS
-// on the server (default 7), which deletes older raw readings every hour.
+// on the server (default 7), which deletes older readings once a day.
 export const READINGS_RETENTION_NOTE = "Raw noise readings are kept for 7 days.";
 
 
 export const TABLE_STATUSES = ["AVAILABLE", "OCCUPIED", "OFFLINE", "PAUSED"];
 export const INCIDENT_STATUSES = ["MONITORING", "CONFIRMED", "DISMISSED", "IGNORED", "UNVERIFIED"];
 
-// Why the server filtered a loud event instead of confirming it.
+// How each incident status is shown. Every incident is a sustained loud
+// event (critical threshold for the confirmation time); the status says
+// whether it earned a strike.
+export const INCIDENT_STATUS_LABELS = {
+  CONFIRMED: "Violation",
+  IGNORED: "Not a violation",
+  UNVERIFIED: "Unverified",
+  DISMISSED: "Dismissed",
+  MONITORING: "Monitoring"
+};
+
+// Why the server did not count a loud event as a violation.
 export const FILTER_REASON_LABELS = {
   non_violation_category: "Not a violation sound",
-  low_confidence: "Low classifier confidence",
-  no_classification: "No classification received",
+  low_confidence: "Unverified: classifier unsure",
+  no_classification: "Unverified: no sound label",
   table_paused: "Table is paused",
   neighbor_louder: "Neighbouring table was louder"
 };

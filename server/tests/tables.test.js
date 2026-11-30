@@ -48,7 +48,7 @@ test("table validation errors", async () => {
     [{ table_number: 1, sensor_node_id: "N1", status: "BROKEN" }, /Status must be one of/],
     [{ table_number: 1, sensor_node_id: "N1", warning_threshold: 60, critical_threshold: 60 }, /less than the critical/],
     [{ table_number: 1, sensor_node_id: "N1", warning_threshold: -1 }, /between 0 and 150/],
-    [{ table_number: 1, sensor_node_id: "N1", confirmation_seconds: -1 }, /between 0 and 3600/],
+    [{ table_number: 1, sensor_node_id: "N1", confirmation_seconds: -1 }, /between 1 and 3600/],
     [{ table_number: 1, sensor_node_id: "N1", description: "x".repeat(501) }, /500 characters/]
   ];
   for (const [body, message] of bad) {

@@ -13,6 +13,7 @@ import {
   buildAudioRequestPayload
 } from "./topics.js";
 import { ingestTelemetry, ingestStatus, ingestAudioClip, noteNodeMessage } from "../services/telemetryService.js";
+import * as tablesModel from "../models/tablesModel.js";
 
 let client = null;
 
@@ -62,6 +63,7 @@ export function connectMqtt() {
       if (err) console.error("[mqtt] Subscribe failed:", err.message);
       else console.log(`[mqtt] Subscribed: ${TELEMETRY_SUBSCRIBE_FILTER}, ${STATUS_SUBSCRIBE_FILTER}, ${AUDIO_SUBSCRIBE_FILTER}`);
     });
+    clearRetainedLedStates();
   });
 
   client.on("reconnect", () => console.warn("[mqtt] Reconnecting..."));
@@ -98,20 +100,36 @@ export function connectMqtt() {
   return client;
 }
 
+/**
+ * Older versions published the LED state RETAINED, so the broker kept the
+ * last one and replayed it to a node when it reconnected (an old state, even
+ * the critical bulb, until the next reading). LED commands are no longer
+ * retained; this removes any retained one still stored on the broker (an
+ * empty retained message deletes it). Runs once per broker connection.
+ */
+async function clearRetainedLedStates() {
+  try {
+    const tables = await tablesModel.findAll();
+    for (const t of tables) client?.publish(ledTopic(t.sensor_node_id), "", { qos: 1, retain: true });
+  } catch (err) {
+    console.warn(`[mqtt] Could not clear old retained LED states: ${err.message}`);
+  }
+}
+
 /** Closes the broker connection (used on shutdown). */
 export function disconnectMqtt() {
   return new Promise(resolve => (client ? client.end(false, {}, resolve) : resolve()));
 }
 
 /**
- * Publishes the authoritative LED state back to a device (retained, so a
- * device that reconnects picks up the current state immediately). Silently
- * no-ops if MQTT isn't connected — the dashboard/REST state is unaffected
- * either way, only the physical bulbs won't update.
+ * Publishes the authoritative LED state back to a device. Not retained: a
+ * node that reconnects keeps its LEDs off until the next reading's command
+ * (about 1 s), instead of showing a stale state. Silently no-ops if MQTT
+ * isn't connected; only the physical bulbs won't update.
  */
 export function publishLedState(nodeId, ledState) {
   if (!client || !client.connected) return;
-  client.publish(ledTopic(nodeId), buildLedPayload(ledState), { qos: 1, retain: true });
+  client.publish(ledTopic(nodeId), buildLedPayload(ledState), { qos: 1, retain: false });
 }
 
 /**

@@ -12,6 +12,9 @@
  *      (server/src/services/telemetryService.js).
  *   4. Publishes a retained {"online":true} status and sets {"online":false}
  *      as its MQTT Last Will, so the dashboard sees power/Wi-Fi loss.
+ *      After 30 s without an MQTT connection it switches its LEDs off; after
+ *      a reconnect they stay off until a FRESH command arrives (a command
+ *      older than 15 s, by its "ts", is ignored).
  *   5. When the backend asks (only while the table is already loud), records
  *      ~1 second of audio and sends it as a WAV clip for YAMNet
  *      classification. The clip only lives in RAM and is freed right after.
@@ -48,13 +51,21 @@
  *
  * Connection handling: nothing in loop() waits for Wi-Fi or MQTT. Each
  * reconnect attempt is spaced out with a growing delay (2 s, 4 s, 8 s ...
- * up to 60 s), so the LEDs keep working while the network is down.
+ * up to 60 s), so the LEDs keep working while the network is down. The
+ * clock (needed to check the broker's TLS certificate) comes from three NTP
+ * servers, asked again every 30 s until one answers. A hardware watchdog
+ * restarts the node if loop() is stuck for 30 s.
+ *
+ * Firmware 1.2.0 changes nothing in the sound measurement, so a 1.1.0
+ * calibration/offset still applies. UNTESTED ON REAL HARDWARE (compiles only).
  */
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include <esp_task_wdt.h>
+#include <time.h>
 #include <math.h>
 
 #if __has_include("secrets.h")
@@ -65,7 +76,7 @@
 
 // Sent in every reading ("fw") and shown on the table page. Bump it for every
 // build you flash, and flash the same version to every node.
-#define FIRMWARE_VERSION "1.1.0"
+#define FIRMWARE_VERSION "1.2.0"
 
 #ifndef CALIBRATION_MODE
 #define CALIBRATION_MODE 0
@@ -82,7 +93,11 @@ const unsigned long TELEMETRY_INTERVAL_MS = 1000;   // one reading per second
 const unsigned long RETRY_MIN_MS = 2000;            // first reconnect delay
 const unsigned long RETRY_MAX_MS = 60000;           // longest reconnect delay
 const unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000; // give WiFi.begin this long before retrying
-const unsigned long LED_FAILSAFE_MS = 30000;        // LEDs off if the backend goes quiet
+const unsigned long LED_FAILSAFE_MS = 30000;        // LEDs off if no LED command for this long (backend down)
+const unsigned long MQTT_LOST_LEDS_OFF_MS = 30000;  // LEDs off after this long without an MQTT connection
+const long LED_COMMAND_MAX_AGE_S = 15;              // ignore LED commands older than this (by their "ts")
+const unsigned long NTP_RETRY_MS = 30000;           // ask the NTP servers again while the clock isn't set
+const uint32_t WATCHDOG_TIMEOUT_MS = 30000;         // restart if loop() is stuck this long (TLS connect blocks <= ~20 s)
 
 // Audio capture for YAMNet (only when the backend asks for it).
 const uint32_t AUDIO_SAMPLE_RATE_HZ = 16000; // YAMNet's input rate
@@ -168,6 +183,8 @@ unsigned long lastBlinkToggle = 0;
 unsigned long lastTelemetryAt = 0;
 unsigned long lastLedCommandAt = 0;
 bool ledFailsafeActive = false;
+unsigned long mqttLostAt = 0;      // when the MQTT connection was lost (0 = connected or not yet lost)
+bool mqttWasConnected = false;
 bool audioCaptureRequested = false;
 bool calibrationMode = CALIBRATION_MODE;
 
@@ -196,6 +213,8 @@ void setup() {
   analogReadResolution(12);
   analogSetPinAttenuation(MIC_PIN, ADC_11db); // full 0-3.3 V range (the mic output is biased at ~1.25 V)
   lastLedCommandAt = millis();
+  mqttLostAt = millis(); // not connected yet: the 30 s "no MQTT" rule starts now
+  setupWatchdog();
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -213,6 +232,7 @@ void setup() {
 }
 
 void loop() {
+  esp_task_wdt_reset(); // still alive
   sampleLevel(); // cheap; runs on every pass
   handleSerialCommands();
 
@@ -229,6 +249,7 @@ void loop() {
 
   updateCriticalBlink();
   updateLedFailsafe();
+  updateMqttLostLeds();
 
   unsigned long now = millis();
   if (now - lastTelemetryAt >= TELEMETRY_INTERVAL_MS) {
@@ -252,12 +273,18 @@ unsigned long nextDelay(unsigned long current) {
 
 void maintainWifi() {
   static bool clockRequested = false;
+  static unsigned long clockRequestedAt = 0;
   if (WiFi.status() == WL_CONNECTED) {
     wifiRetryDelay = RETRY_MIN_MS;
-    if (!clockRequested) {
-      // Certificate checking needs a roughly correct clock (NTP, non-blocking).
-      configTime(0, 0, "pool.ntp.org", "time.google.com");
+    // Certificate checking needs a roughly correct clock (SNTP, non-blocking).
+    // Three servers; if none has answered after 30 s, start SNTP again. A
+    // network that blocks NTP (UDP 123) keeps the node offline: use a phone
+    // hotspot (DEFENSE_CHECKLIST.md).
+    if (!clockRequested || (!clockIsSet() && millis() - clockRequestedAt >= NTP_RETRY_MS)) {
+      if (clockRequested) Serial.println("[ntp] No time from the NTP servers yet; asking again.");
+      configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
       clockRequested = true;
+      clockRequestedAt = millis();
     }
     return;
   }
@@ -293,7 +320,7 @@ void maintainMqtt() {
   bool ok = mqtt.connect(clientId, MQTT_USERNAME, MQTT_PASSWORD, statusTopic, 1, true, offlinePayload);
 
   if (ok) {
-    Serial.println("[mqtt] Connected.");
+    Serial.println("[mqtt] Connected. LEDs stay as they are until a fresh command arrives.");
     mqttRetryDelay = RETRY_MIN_MS;
     mqtt.subscribe(ledTopic, 1);
     mqtt.subscribe(audioRequestTopic, 1);
@@ -439,13 +466,25 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     return;
   }
   if (strcmp(topic, ledTopic) != 0) return;
+  if (length == 0) return; // the backend deleting an old retained LED state
 
-  // LED command: { "green": 5, "yellow": 3, "red": 0, "critical": false }
+  // LED command: { "green": 5, "yellow": 3, "red": 0, "critical": false, "ts": 1764560000 }
   JsonDocument doc;
   DeserializationError err = deserializeJson(doc, payload, length);
   if (err) {
     Serial.printf("[mqtt] Bad LED payload: %s\n", err.c_str());
     return;
+  }
+  // An old command (e.g. a state the broker kept from before a reconnect)
+  // is ignored: the LEDs wait for a fresh one. Commands without "ts" (backend
+  // older than this firmware) are still accepted.
+  long ts = doc["ts"] | 0L;
+  if (ts > 0 && clockIsSet()) {
+    long age = (long)time(nullptr) - ts;
+    if (age > LED_COMMAND_MAX_AGE_S) {
+      Serial.printf("[mqtt] Ignoring an LED command %ld s old.\n", age);
+      return;
+    }
   }
 
   setLedRow(GREEN_PINS, 5, doc["green"] | 0);
@@ -484,10 +523,7 @@ void updateCriticalBlink() {
   }
 }
 
-// If no LED command arrives for 30 s (backend or network down), turn the
-// LEDs off instead of showing an old state forever.
-void updateLedFailsafe() {
-  if (ledFailsafeActive || millis() - lastLedCommandAt < LED_FAILSAFE_MS) return;
+void allLedsOff() {
   setLedRow(GREEN_PINS, 5, 0);
   setLedRow(YELLOW_PINS, 3, 0);
   setLedRow(RED_PINS, 2, 0);
@@ -495,6 +531,49 @@ void updateLedFailsafe() {
   blinkOn = false;
   digitalWrite(CRITICAL_PIN, LOW);
   ledFailsafeActive = true;
+}
+
+// Backup rule: no LED command for 30 s even though MQTT is connected (the
+// backend is down, or calibration mode publishes no readings): LEDs off.
+void updateLedFailsafe() {
+  if (ledFailsafeActive || millis() - lastLedCommandAt < LED_FAILSAFE_MS) return;
+  Serial.println("[led] No LED command for 30 s: LEDs off.");
+  allLedsOff();
+}
+
+// Main rule: 30 s without an MQTT connection (Wi-Fi or broker lost): LEDs
+// off, so a table never shows an old state. They come back with the first
+// fresh command after the reconnect.
+void updateMqttLostLeds() {
+  bool connected = mqtt.connected();
+  if (connected) {
+    mqttLostAt = 0;
+    mqttWasConnected = true;
+    return;
+  }
+  if (mqttLostAt == 0) {
+    mqttLostAt = millis();
+    if (mqttWasConnected) Serial.println("[mqtt] Connection lost; LEDs go off in 30 s unless it comes back.");
+    return;
+  }
+  if (!ledFailsafeActive && millis() - mqttLostAt >= MQTT_LOST_LEDS_OFF_MS) {
+    Serial.println("[led] No MQTT connection for 30 s: LEDs off.");
+    allLedsOff();
+  }
+}
+
+// Hardware (task) watchdog: if loop() stops calling esp_task_wdt_reset() for
+// 30 s (a hung Wi-Fi/TLS call), the chip restarts and reconnects by itself.
+// The longest normal block is a TLS connect (<= ~20 s) or the 1 s audio clip.
+void setupWatchdog() {
+  esp_task_wdt_config_t config = {
+    .timeout_ms = WATCHDOG_TIMEOUT_MS,
+    .idle_core_mask = 0,
+    .trigger_panic = true
+  };
+  // The Arduino core usually starts the watchdog already: change its timeout.
+  if (esp_task_wdt_reconfigure(&config) != ESP_OK) esp_task_wdt_init(&config);
+  esp_task_wdt_add(NULL); // watch loop()'s task
 }
 
 // ---------------------------------------------------------------------

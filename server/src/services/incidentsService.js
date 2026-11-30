@@ -120,6 +120,25 @@ export async function createIncident(body = {}, { occupantAt } = {}) {
 }
 
 /**
+ * A late sound label arrived for an UNVERIFIED incident. `verdict` comes
+ * from decideVerdict(): CONFIRMED gets the strike (same rules as always:
+ * daily cap, 3-in-30-days ban, all in one transaction); IGNORED is "not a
+ * violation". Returns the updated incident, or null if it was no longer
+ * UNVERIFIED (e.g. an admin already reviewed it).
+ */
+export async function resolveUnverifiedIncident(id, verdict) {
+  const existing = await incidentsModel.findById(id);
+  if (!existing || existing.status !== "UNVERIFIED") return null;
+  const updated = await withTransaction(async client => {
+    if (existing.occupant_id) await occupantsModel.findByIdForUpdate(existing.occupant_id, client);
+    const row = await incidentsModel.resolveUnverified(id, verdict, client);
+    if (row) await recordViolationIfApplicable(row, client);
+    return row;
+  });
+  return updated ? getIncident(id) : null;
+}
+
+/**
  * Editing the status also adds or removes the matching violation. Leaving
  * CONFIRMED deletes the violation and recounts the ban; becoming CONFIRMED
  * (e.g. "Confirm as violation" on a filtered incident) needs a violation
