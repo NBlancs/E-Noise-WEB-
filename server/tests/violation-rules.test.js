@@ -2,7 +2,9 @@
 // streak into VIOLATION / IGNORED / UNVERIFIED. No database needed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideVerdict, MIN_CONFIDENCE, VIOLATION_CATEGORIES, categoryDurationSeconds } from "../src/utils/violationRules.js";
+import * as rules from "../src/utils/violationRules.js";
+import { decideVerdict, MIN_CONFIDENCE, VIOLATION_CATEGORIES, LATE_LABEL_SECONDS } from "../src/utils/violationRules.js";
+import { env } from "../src/config/env.js";
 import { ML_CATEGORIES } from "../src/data/constants.js";
 
 const label = (category, confidence = 0.9, top_class = null) => ({ category, confidence, top_class });
@@ -81,11 +83,12 @@ test("unknown categories are ignored, and a custom threshold or violation list c
   assert.equal(decideVerdict(labels, { violationCategories: ["Music"] }).verdict, "IGNORED");
 });
 
-test("sustained time can be shorter for some categories (phone rings) and is read from config", () => {
-  const table = { confirmation_seconds: 10 };
-  assert.equal(categoryDurationSeconds(table, []), 10, "no labels: the table's own setting");
-  assert.equal(categoryDurationSeconds(table, [label("Mobile Phone Noise", 0.9)]), 4, "phone default is 4 s");
-  assert.equal(categoryDurationSeconds(table, [label("Mobile Phone Noise", 0.3)]), 10, "a low-confidence phone label does not shorten it");
-  assert.equal(categoryDurationSeconds({ confirmation_seconds: 2 }, [label("Mobile Phone Noise", 0.9)]), 2, "never longer than the table's setting");
-  assert.equal(categoryDurationSeconds(table, [label("Mobile Phone Noise", 0.9)], { "Mobile Phone Noise": 6 }), 6);
+test("no label can shorten or lengthen the confirmation time any more", () => {
+  // The phone shortcut (PHONE_CONFIRMATION_SECONDS) and the 8 s label wait are gone:
+  // an incident needs exactly the table's confirmation_seconds.
+  assert.equal(rules.categoryDurationSeconds, undefined);
+  assert.equal(rules.CATEGORY_CONFIRMATION_SECONDS, undefined);
+  assert.equal(rules.LABEL_WAIT_SECONDS, undefined);
+  assert.equal("phoneConfirmationSeconds" in env, false);
+  assert.equal(LATE_LABEL_SECONDS, 15, "late labels are accepted until 15 s after the streak ends");
 });

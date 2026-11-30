@@ -46,7 +46,7 @@ test("db:seed:tables creates the 7 Studify tables once, and keeps existing ones"
     assert.equal(r.sensor_node_id, `NODE-00${r.table_number}`);
     assert.equal(r.w, 68);
     assert.equal(r.c, 75);
-    assert.equal(r.status, r.table_number === 7 ? "PAUSED" : "AVAILABLE");
+    assert.equal(r.status, "AVAILABLE", "all 7 real tables are in use, none PAUSED");
     assert.equal(r.status_rows, 1);
   }
   const people = await query("SELECT (SELECT COUNT(*) FROM occupants)::int AS o, (SELECT COUNT(*) FROM admins)::int AS a, (SELECT COUNT(*) FROM noise_readings)::int AS r");

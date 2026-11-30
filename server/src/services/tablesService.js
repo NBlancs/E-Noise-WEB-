@@ -8,8 +8,6 @@ import { TABLE_STATUSES } from "../data/constants.js";
 import { badRequest, conflict, notFound } from "../utils/errors.js";
 import * as check from "../utils/validate.js";
 import { computeLedCounts, computeStatus } from "../utils/ledLogic.js";
-import { categoryDurationSeconds, LABEL_WAIT_SECONDS } from "../utils/violationRules.js";
-import { isMlServiceUp } from "./mlClient.js";
 import { serializeIncident } from "./incidentsService.js";
 import { env } from "../config/env.js";
 
@@ -37,12 +35,12 @@ function monitoringBlock(table, s) {
   return {
     since: s.monitoring_since,
     last_loud_at: s.last_loud_at,
-    required_seconds: categoryDurationSeconds(table, labels),
+    // The incident is recorded after exactly this long (labels don't change it).
+    required_seconds: Number(table.confirmation_seconds),
     label_count: labels.length,
-    // True while the engine holds a sustained streak open for a first label.
-    waiting_for_label: !s.active_incident_id && !labels.length && isMlServiceUp() && table.status !== "PAUSED",
-    label_wait_seconds: LABEL_WAIT_SECONDS,
     decided: Boolean(s.active_incident_id),
+    // Recorded as UNVERIFIED and still listening for a sound label.
+    awaiting_label: Boolean(s.active_incident_id) && s.label_incident_id === s.active_incident_id,
     peak_db: s.peak_db != null ? Number(s.peak_db) : null
   };
 }
@@ -67,6 +65,7 @@ export async function serializeTable(table) {
     incidentsModel.lastForTable(table.id)
   ]);
   const violationCount = occupant ? await occupantsModel.violationCount(occupant.id) : 0;
+  const online = sensorStatus?.effective_online ?? false;
 
   // Prefer the live value from MQTT (sensor_status); fall back to the latest
   // stored reading so a table still shows something before the first message.
@@ -89,7 +88,7 @@ export async function serializeTable(table) {
     configured_status: table.status,
     status: computeStatus(dbLevel, table),
     // Online = the node said so AND reported recently (sensorStatusModel).
-    is_online: sensorStatus?.effective_online ?? false,
+    is_online: online,
     // A loud streak is being timed but isn't decided yet.
     is_monitoring: Boolean(sensorStatus?.monitoring_since) && !sensorStatus?.active_incident_id,
     monitoring: monitoringBlock(table, sensorStatus),
@@ -109,8 +108,9 @@ export async function serializeTable(table) {
     classification,
     confidence,
     // Green/yellow/red follow the reading; the critical bulb only turns on
-    // after the confirmation engine (telemetryService) confirms it.
-    led_state: { ...computeLedCounts(dbLevel, table), critical: sensorStatus?.led_critical ?? false },
+    // after the confirmation engine (telemetryService) confirms it, and never
+    // for an offline node (its last state is no longer true).
+    led_state: { ...computeLedCounts(dbLevel, table), critical: online && Boolean(sensorStatus?.led_critical) },
     occupant,
     violation_count: violationCount,
     last_incident_at: lastIncidentAt,
@@ -139,7 +139,7 @@ function readTableFields(body, current) {
     status: check.oneOf(pick("status"), "Status", TABLE_STATUSES),
     warning_threshold: check.number(pick("warning_threshold"), "Warning threshold", { min: 0, max: 150 }),
     critical_threshold: check.number(pick("critical_threshold"), "Critical threshold", { min: 0, max: 150 }),
-    confirmation_seconds: check.number(pick("confirmation_seconds"), "Confirmation duration", { min: 0, max: 3600, integer: true }),
+    confirmation_seconds: check.number(pick("confirmation_seconds"), "Confirmation duration", { min: 1, max: 3600, integer: true }),
     // Per-node calibration (docs/CALIBRATION.md): corrected = gain x raw + offset.
     calibration_offset_db: check.number(pick("calibration_offset_db"), "Calibration offset", { min: -40, max: 40 }),
     calibration_gain: check.number(pick("calibration_gain"), "Calibration gain", { min: 0.5, max: 2 })

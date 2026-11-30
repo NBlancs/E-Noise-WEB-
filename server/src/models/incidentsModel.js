@@ -92,6 +92,27 @@ export async function update(
   return rows[0];
 }
 
+/**
+ * A late sound label decided an UNVERIFIED incident (telemetryService.js).
+ * Only changes a row that is STILL unverified, so an admin's own review is
+ * never overwritten. Returns the updated row, or null.
+ */
+export async function resolveUnverified(id, { status, category, confidence, top_class, filter_reason }, client) {
+  const { rows } = await runnerFor(client).query(
+    `UPDATE incidents
+     SET status = $2, category = $3, confidence = $4, top_class = $5, filter_reason = $6
+     WHERE id = $1 AND status = 'UNVERIFIED'
+     RETURNING *`,
+    [id, status, category ?? null, confidence ?? null, top_class ?? null, filter_reason ?? null]
+  );
+  return rows[0] || null;
+}
+
+/** The critical bulb was lit for this incident (late label, noise still going). */
+export async function markBulbTriggered(id) {
+  await query("UPDATE incidents SET bulb_triggered = TRUE WHERE id = $1", [id]);
+}
+
 export async function remove(id, client) {
   const { rowCount } = await runnerFor(client).query("DELETE FROM incidents WHERE id = $1", [id]);
   return rowCount > 0;

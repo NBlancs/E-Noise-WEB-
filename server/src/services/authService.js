@@ -8,8 +8,10 @@ import { sendVerificationEmail } from "./emailService.js";
 
 const publicAdmin = adminsModel.publicAdmin;
 
+// The admin pages live under /admin on the website (the client login is
+// the home page). The old /verify-email address still redirects there.
 function verifyUrl(token) {
-  return `${env.clientUrl}/verify-email?token=${token}`;
+  return `${env.clientUrl}/admin/verify-email?token=${token}`;
 }
 
 export async function register(body = {}) {
@@ -97,5 +99,7 @@ export async function changeAdminPassword(id, body = {}) {
   const newPassword = check.password(body.new_password, "New password");
   if (newPassword === body.current_password) throw badRequest("New password must differ from the current password.");
   await adminsModel.updatePassword(id, await hashPassword(newPassword));
-  return { message: "Password updated." };
+  // Sign out every other session of this admin; this one gets a new token.
+  const version = await adminsModel.bumpTokenVersion(id);
+  return { message: "Password updated. Other devices were signed out.", token: signSession(id, "admin", { version }) };
 }

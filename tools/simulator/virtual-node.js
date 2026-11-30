@@ -22,6 +22,8 @@ import mqtt from "mqtt";
 import {
   TELEMETRY_INTERVAL_MS,
   LED_FAILSAFE_MS,
+  MQTT_LOST_LEDS_OFF_MS,
+  LED_COMMAND_MAX_AGE_S,
   measureOneSecond,
   telemetryPayload,
   applyLedCommand,
@@ -70,6 +72,7 @@ export function startVirtualNode({
   let skipNextReading = false;
   let hung = false;
   let lastLedAt = Date.now();
+  let mqttLostAt = 0; // firmware 1.2.0: when the MQTT connection was lost
   let stopped = false;
 
   node.nodeId = nodeId;
@@ -118,12 +121,20 @@ export function startVirtualNode({
       return;
     }
     if (topic === topics.led) {
+      if (!payload.length) return; // the backend deleting an old retained LED state
+      let command;
       try {
-        node.led = applyLedCommand(JSON.parse(payload.toString()));
+        command = JSON.parse(payload.toString());
       } catch {
         log(`[${nodeId}] Bad LED payload`);
         return;
       }
+      // Firmware 1.2.0: an old command (by its "ts") is ignored.
+      if (command.ts && Date.now() / 1000 - command.ts > LED_COMMAND_MAX_AGE_S) {
+        node.stats.staleLedIgnored = (node.stats.staleLedIgnored || 0) + 1;
+        return;
+      }
+      node.led = applyLedCommand(command);
       lastLedAt = Date.now();
       node.stats.ledCommands++;
       node.stats.maxRed = Math.max(node.stats.maxRed, node.led.red);
@@ -136,8 +147,13 @@ export function startVirtualNode({
   const duration = seconds ?? program.seconds;
   const timer = setInterval(() => {
     if (stopped) return;
-    // LED failsafe: no command for 30 s -> all off (updateLedFailsafe()).
-    if (Date.now() - lastLedAt > LED_FAILSAFE_MS) node.led = { green: 0, yellow: 0, red: 0, critical: false };
+    // LED failsafe: no command for 30 s -> all off (updateLedFailsafe()), and
+    // 30 s without an MQTT connection -> all off (updateMqttLostLeds()).
+    if (client.connected && !hung) mqttLostAt = 0;
+    else if (!mqttLostAt) mqttLostAt = Date.now();
+    if (Date.now() - lastLedAt > LED_FAILSAFE_MS || (mqttLostAt && Date.now() - mqttLostAt >= MQTT_LOST_LEDS_OFF_MS)) {
+      node.led = { green: 0, yellow: 0, red: 0, critical: false };
+    }
 
     const sound = program.at(t, rnd);
     t += 1;

@@ -4,7 +4,7 @@ import { EmptyState } from "../components/common/UiStates";
 
 export default function NotFound() {
   const { role } = useAuth();
-  const home = role === "client" ? "/client/dashboard" : role === "admin" ? "/overview" : "/login";
+  const home = role === "client" ? "/client/dashboard" : role === "admin" ? "/overview" : "/";
   return (
     <main className="not-found">
       <EmptyState

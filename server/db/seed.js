@@ -3,7 +3,9 @@
 //   - 7 days of noise readings (one every 5 minutes per table)
 //   - 8 occupants, table assignments, incidents and violations that follow
 //     the 3-strike / one-week ban rule (one active ban, one ended ban)
-//   - one admin account and one client account (see README for passwords)
+//   - one admin account and one client account (see README for passwords),
+//     plus a client account on the ADMIN's email: one person with both
+//     accounts, each with its own password (admin and client are separate)
 //
 // Safe to run more than once: existing accounts, tables and occupants are
 // left alone, and the history (readings/incidents) is only added once.
@@ -46,7 +48,7 @@ const TABLES = [1, 2, 3, 4, 5, 6, 7].map(n => ({
   // The quiet-zone tables use slightly stricter thresholds.
   warning_threshold: n <= 4 ? 50 : 48,
   critical_threshold: n <= 4 ? 60 : 58,
-  status: n === 7 ? "PAUSED" : "AVAILABLE"
+  status: "AVAILABLE"
 }));
 
 const OCCUPANTS = [
@@ -57,7 +59,10 @@ const OCCUPANTS = [
   { key: "jose", full_name: "Jose Mercado", email: "jose.mercado@example.com" },
   { key: "carmen", full_name: "Carmen Bautista", email: "carmen.bautista@example.com" },
   { key: "miguel", full_name: "Miguel Garcia", email: "miguel.garcia@example.com" },
-  { key: "liza", full_name: "Liza Ramos", email: "liza.ramos@example.com" }
+  { key: "liza", full_name: "Liza Ramos", email: "liza.ramos@example.com" },
+  // Same email as the demo admin, but a separate client account with the
+  // client password: logging in on / uses this one, /admin/login the admin.
+  { key: "staff", full_name: "Demo Administrator", email: ADMIN_EMAIL, client: true }
 ];
 
 // Who sits where right now (table number). Juan is banned, so he has no seat.
@@ -92,7 +97,7 @@ const INCIDENTS = [
   [null, 4, "Loud Conversation", 60.2, 4 * 24 + 6, "CONFIRMED", "Crowd"],
   [null, 5, "Ambient Baseline", 58.1, 30, "DISMISSED", "Air conditioning"],
   [null, 3, null, 66.0, 7, "UNVERIFIED", null, "no_classification"],
-  [null, 7, "Music", 63.5, 6, "IGNORED", "Guitar", "table_paused"],
+  [null, 7, "Impact Noise", 63.5, 6, "IGNORED", "Hammer", "non_violation_category"],
   [null, 2, "Loud Conversation", 61.8, 3, "CONFIRMED", "Yell"]
 ];
 

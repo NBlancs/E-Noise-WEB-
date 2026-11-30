@@ -5,6 +5,7 @@ import { Input } from "../components/common/FormFields";
 import { AuthLayout } from "../components/common/AuthLayout";
 import { authApi } from "../services/auth";
 import { isValidEmail } from "../utils/validation";
+import { afterLogin, PATHS } from "../utils/routes";
 
 export default function Login() {
   const { login } = useAuth();
@@ -24,7 +25,7 @@ export default function Login() {
     setUnverified(false);
     const result = await login(form.email.trim(), form.password);
     setSubmitting(false);
-    if (result.ok) return navigate(location.state?.from?.pathname || "/overview", { replace: true });
+    if (result.ok) return navigate(afterLogin("admin", location.state?.from?.pathname), { replace: true });
     if (result.reason === "unverified") setUnverified(true);
     setError(result.message);
   };
@@ -54,9 +55,9 @@ export default function Login() {
       )}
       <button className="btn btn-primary btn-block" disabled={submitting}>{submitting ? "Signing in..." : "Sign in"}</button>
       <div className="auth-switch">
-        Need an administrator account? <Link to="/register">Register</Link>
+        Need an administrator account? <Link to={PATHS.adminRegister}>Register</Link>
         <br />
-        Study hub member? <Link to="/client/login">Client sign in</Link>
+        Study hub member? <Link to={PATHS.clientLogin}>Client sign in</Link>
       </div>
     </AuthLayout>
   );

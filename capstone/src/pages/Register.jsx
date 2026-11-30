@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { PATHS } from "../utils/routes";
 import { Input } from "../components/common/FormFields";
 import { AuthLayout } from "../components/common/AuthLayout";
 import { authApi } from "../services/auth";
@@ -42,7 +43,7 @@ export default function Register() {
   if (done) {
     return (
       <AuthLayout subtitle="Administrator registration" icon="ti-mail" title="Check your email" intro="Your account was created. Open the link in the verification email, then sign in.">
-        <Link className="btn btn-primary btn-block" to="/login">Back to sign in</Link>
+        <Link className="btn btn-primary btn-block" to={PATHS.adminLogin}>Back to sign in</Link>
       </AuthLayout>
     );
   }
@@ -56,7 +57,7 @@ export default function Register() {
       <Input label="Invite code" value={form.invite_code} onChange={update("invite_code")} error={errors.invite_code} autoComplete="off" required />
       {error && <div className="form-error" role="alert">{error}</div>}
       <button className="btn btn-primary btn-block" disabled={submitting}>{submitting ? "Creating account..." : "Create account"}</button>
-      <div className="auth-switch">Already have an account? <Link to="/login">Sign in</Link></div>
+      <div className="auth-switch">Already have an account? <Link to={PATHS.adminLogin}>Sign in</Link></div>
     </AuthLayout>
   );
 }

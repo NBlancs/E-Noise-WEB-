@@ -3,7 +3,7 @@ import { EFFECTIVE_STATUS } from "./occupantsModel.js";
 
 // Clients are occupants with a login. status already accounts for ended bans.
 const CREDENTIAL_COLUMNS = `id, full_name, email, contact, password_hash, email_verified, is_active,
-  verification_token, verification_token_expires_at, ${EFFECTIVE_STATUS} AS status, ban_until, strikes_since, created_at`;
+  verification_token, verification_token_expires_at, ${EFFECTIVE_STATUS} AS status, ban_until, strikes_since, token_version, created_at`;
 
 export function publicClient(occupant) {
   return {
@@ -74,6 +74,12 @@ export async function update(id, { full_name, contact, password_hash }) {
     [id, full_name, contact, password_hash ?? null]
   );
   return rows[0] || null;
+}
+
+/** Revokes every session token issued so far for this client (migration 019). */
+export async function bumpTokenVersion(id) {
+  const { rows } = await query("UPDATE occupants SET token_version = token_version + 1, updated_at = NOW() WHERE id = $1 RETURNING token_version", [id]);
+  return rows[0]?.token_version ?? null;
 }
 
 export async function logs(id, { from, to, limit, offset }) {

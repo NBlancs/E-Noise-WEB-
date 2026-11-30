@@ -35,8 +35,8 @@ if (!jwtSecret) {
 }
 
 // How long a sensor may stay silent before it counts as offline. Nodes
-// report every second, so 15 s is already a long silence.
-const sensorStaleSeconds = process.env.SENSOR_STALE_SECONDS ? Number(process.env.SENSOR_STALE_SECONDS) : 15;
+// report every second; 30 s rides out a short Wi-Fi hiccup or reconnect.
+const sensorStaleSeconds = process.env.SENSOR_STALE_SECONDS ? Number(process.env.SENSOR_STALE_SECONDS) : 30;
 if (!Number.isInteger(sensorStaleSeconds) || sensorStaleSeconds <= 0) {
   console.error("[config] SENSOR_STALE_SECONDS must be a positive whole number of seconds.");
   process.exit(1);
@@ -72,11 +72,15 @@ function readNumber(name, fallback, { min, max, integer = false }) {
   return value;
 }
 
-// A label only counts toward the verdict at or above this confidence (0-1).
+// A label is only usable at or above this confidence (0-1); below it, it
+// counts as no label (UNVERIFIED). It never decides whether an incident is
+// recorded, only whether it can earn a strike.
 const minConfidence = readNumber("MIN_CONFIDENCE", 0.5, { min: 0, max: 1 });
-// Sustained time for a phone label (seconds). Phone rings are short bursts,
-// so this is lower than the table's confirmation_seconds. Never longer.
-const phoneConfirmationSeconds = readNumber("PHONE_CONFIRMATION_SECONDS", 4, { min: 0, max: 3600, integer: true });
+// PHONE_CONFIRMATION_SECONDS (a 4 s shortcut for phone rings) was removed:
+// every incident needs the table's full confirmation_seconds.
+if (process.env.PHONE_CONFIRMATION_SECONDS && nodeEnv !== "test") {
+  console.warn("[config] PHONE_CONFIRMATION_SECONDS is no longer used and is ignored. Remove it from the environment.");
+}
 // Strikes one occupant can get in any rolling 24 hours, so a long noisy
 // session can't produce a 3-strike ban within minutes.
 const maxStrikesPerDay = readNumber("MAX_STRIKES_PER_DAY", 1, { min: 1, max: 100, integer: true });
@@ -98,8 +102,8 @@ try {
   process.exit(1);
 }
 
-// ML service. Unset in production = classification off (every loud
-// streak becomes UNVERIFIED). Development defaults to a local service.
+// ML service. Unset in production = classification off (every incident
+// stays UNVERIFIED until an admin reviews it). Development defaults to a local service.
 const mlServiceUrlRaw = (process.env.ML_SERVICE_URL || "").trim();
 const mlApiKey = process.env.ML_API_KEY || "";
 if (isProduction && mlServiceUrlRaw && !mlApiKey) {
@@ -154,7 +158,6 @@ export const env = {
   mlServiceUrl,
   mlApiKey,
   minConfidence,
-  phoneConfirmationSeconds,
   maxStrikesPerDay,
   violationCooldownSeconds,
   ledGreenFloorDb,

@@ -9,7 +9,7 @@ const LED_MAPPING = [
   { color: "var(--led-green)", name: "Safe", range: "Below the warning threshold", leds: "1-5 green LEDs" },
   { color: "var(--led-yellow)", name: "Warning", range: "At or above the warning threshold", leds: "5 green + up to 3 yellow" },
   { color: "var(--led-red)", name: "Excessive", range: "At or above the critical threshold", leds: "5 green + 3 yellow + 2 red" },
-  { color: "var(--danger)", name: "Critical (confirmed)", range: "Stays critical for the confirmation time", leds: "All LEDs on + critical bulb blinks", danger: true }
+  { color: "var(--danger)", name: "Violation", range: "Critical for the confirmation time AND a violation sound", leds: "All LEDs on + critical bulb blinks", danger: true }
 ];
 
 export default function Thresholds() {

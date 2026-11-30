@@ -29,8 +29,6 @@ services:
         value: 1d
       - key: MIN_CONFIDENCE
         value: "0.5"
-      - key: PHONE_CONFIRMATION_SECONDS
-        value: "4"
       - key: VIOLATION_COOLDOWN_SECONDS
         value: "120"
       - key: MAX_STRIKES_PER_DAY
@@ -46,7 +44,7 @@ services:
       - key: LED_RED_STEP_DB
         value: "5"
       - key: SENSOR_STALE_SECONDS
-        value: "15"
+        value: "30"
       - key: DATABASE_URL
         sync: false
       - key: CORS_ORIGIN

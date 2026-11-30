@@ -7,6 +7,16 @@ Our nodes are **low-cost sensors, not sound level meters**. Calibration turns
 "estimated dB" into "dB within ±X dB of a reference meter" for the sounds we
 tested. Report the X you actually reach.
 
+> **For the defense we do NOT do this formal calibration.** Readings are shown
+> as estimated dB ("dB (est.)"), and each node is only matched to a phone
+> sound-meter app with the per-table offset (5 minutes per node:
+> DEFENSE_CHECKLIST.md, section 2). This document is the full procedure for
+> later work.
+>
+> Firmware 1.2.0 changes nothing in the sound measurement (only LED,
+> connection and watchdog handling), so an offset or calibration made with
+> 1.1.0 stays valid.
+>
 > **Calibrate only AFTER flashing firmware 1.1.0** (or later) to every node.
 > Its 150 Hz high-pass filter changes the readings by about 1 dB in the
 > speech/tone range and much more for low rumble, so a calibration made with

@@ -1,3 +1,36 @@
+# Changes: defense fixes (branch `defense-fixes`, 2026-12-01)
+
+Supersedes parts of the violation gating below. In short:
+
+- **Incident rule.** An incident is recorded from the critical threshold and
+  `confirmation_seconds` alone, the moment the streak reaches it. The 8 s wait
+  for a label and the 4 s phone shortcut (`PHONE_CONFIRMATION_SECONDS`) are
+  gone. The label only decides the strike: violation sound → CONFIRMED
+  (strike, critical bulb while still loud); other sound → IGNORED ("Not a
+  violation"); no usable label (`MIN_CONFIDENCE` 0.5) → UNVERIFIED. Late labels
+  (until 15 s after the streak) can still decide an UNVERIFIED incident
+  (migration 019, `applyLateLabel`). An admin can confirm any filtered incident.
+- **Offline.** `SENSOR_STALE_SECONDS` default 30 (sweep every 5 s), an offline
+  alert on every admin page, and offline clears the critical bulb.
+- **Website.** Client login at `/`, admin login at `/admin/login` (old
+  addresses redirect); one shared WebSocket per tab (the sidebar no longer
+  re-fetches all tables per reading); no zoom on phones (16px fields,
+  viewport); every dB labelled "dB (est.)"; incident statuses shown as
+  Violation / Not a violation / Unverified.
+- **Accounts.** The same email can hold an admin and a client account (already
+  true; now tested and seeded). A password change signs out the account's
+  other sessions (clients got `token_version`, migration 019).
+- **Other.** `confirmation_seconds` at least 1 (API, UI, database); incident
+  export has peak_db, top_class, filter_reason, and JSON numbers; all 7 seeded
+  tables AVAILABLE; `npm run db:migrate` prints the target database.
+- **Firmware 1.2.0** (compiled, untested on hardware): LEDs off after 30 s
+  without MQTT, stale LED commands ignored (`ts`; the API no longer retains
+  LED state), 3 NTP servers with retry, 30 s watchdog.
+
+Details: docs/SYSTEM_FACTS.md, docs/PRODUCTION_UPDATE.md, DEFENSE_CHECKLIST.md.
+
+---
+
 # Changes: violation gating (branch `violation-gating`, 2026-11-17)
 
 **Goal:** a loud reading only triggers a check. Only the violation sounds

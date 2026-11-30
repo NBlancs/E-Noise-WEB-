@@ -22,7 +22,7 @@ export function thresholdIssue(warning, critical) {
 
 export function confirmationDurationIssue(value) {
   const n = Number(value);
-  if (!Number.isInteger(n) || n < 0 || n > 3600) return "Confirmation duration must be a whole number from 0 to 3600 seconds.";
+  if (!Number.isInteger(n) || n < 1 || n > 3600) return "Confirmation duration must be a whole number from 1 to 3600 seconds.";
   return null;
 }
 

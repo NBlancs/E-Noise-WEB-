@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Chart as ChartJS, ArcElement, BarElement, CategoryScale, Filler, LinearScale, LineElement, PointElement, Tooltip, Legend } from "chart.js";
 import { Bar, Doughnut, Line } from "react-chartjs-2";
+import { DB_UNIT } from "../../utils/formatting";
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, Filler, LinearScale, LineElement, PointElement, Tooltip, Legend);
 
@@ -34,7 +35,7 @@ export function NoiseTrendChart({ labels, series, height = "" }) {
     plugins: { legend: { display: series.length > 1, position: "bottom", labels: { boxWidth: 10, font: AXIS.font } } },
     scales: {
       x: { ticks: { ...AXIS, maxRotation: 0, autoSkip: true, maxTicksLimit: 8 }, grid: { color: GRID } },
-      y: { ticks: { ...AXIS, callback: v => `${v} dB` }, grid: { color: GRID } }
+      y: { ticks: { ...AXIS, callback: v => `${v} ${DB_UNIT}` }, grid: { color: GRID } }
     }
   };
   return (

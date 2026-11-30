@@ -8,10 +8,14 @@
 //      bias and highway rumble) and takes the RMS of the result (mV)
 //   3. turns the RMS into dB with CAL_TABLE (linear in 20*log10(mV)),
 //      clamped to DB_FLOOR..DB_CEIL
-//   4. publishes {"db_level": <one decimal>, "fw": "1.1.0"} on enoise/<NODE_ID>/telemetry
+//   4. publishes {"db_level": <one decimal>, "fw": "1.2.0"} on enoise/<NODE_ID>/telemetry
 // No A-weighting (only the high-pass), no timestamp, no classification.
 
-export const FIRMWARE_VERSION = "1.1.0";
+export const FIRMWARE_VERSION = "1.2.0";
+// Firmware 1.2.0: LEDs off after 30 s without MQTT; LED commands older than
+// 15 s (by their "ts") are ignored.
+export const MQTT_LOST_LEDS_OFF_MS = 30000;
+export const LED_COMMAND_MAX_AGE_S = 15;
 export const TELEMETRY_INTERVAL_MS = 1000;
 // First-order high-pass at 150 Hz (firmware 1.1.0, against highway rumble).
 export const HPF_CUTOFF_HZ = 150;

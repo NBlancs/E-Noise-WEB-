@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { DB_UNIT } from "../../utils/formatting";
 
 // Shared form controls. Each one has a label linked to the input (good for
 // screen readers and for tapping the label on phones) and can show an
@@ -54,7 +55,7 @@ export function Textarea({ label, hint, error, value, onChange, ...props }) {
   );
 }
 
-export function Slider({ label, hint, min, max, step = 1, value, onChange, unit = "dB" }) {
+export function Slider({ label, hint, min, max, step = 1, value, onChange, unit = DB_UNIT }) {
   const id = useId();
   return (
     <Field id={id} label={label} hint={hint}>

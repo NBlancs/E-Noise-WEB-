@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { LoadingState } from "../common/UiStates";
+import { loginFor, redirectForWrongRole } from "../../utils/routes";
 
 export function ProtectedRoute({ children, role = "admin" }) {
   const { status, role: currentRole } = useAuth();
@@ -14,8 +15,10 @@ export function ProtectedRoute({ children, role = "admin" }) {
     );
   }
   if (status !== "authenticated") {
-    return <Navigate to={role === "client" ? "/client/login" : "/login"} replace state={{ from: location }} />;
+    return <Navigate to={loginFor(role)} replace state={{ from: location }} />;
   }
-  if (currentRole && currentRole !== role) return <Navigate to={currentRole === "client" ? "/client/dashboard" : "/overview"} replace />;
+  // A client who types an admin address (or the reverse) goes to their own dashboard.
+  const elsewhere = redirectForWrongRole(currentRole, role);
+  if (elsewhere) return <Navigate to={elsewhere} replace />;
   return children;
 }

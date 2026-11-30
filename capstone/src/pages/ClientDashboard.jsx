@@ -4,13 +4,13 @@ import { DataTable } from "../components/common/DataTable";
 import { useAsync } from "../hooks/useAsync";
 import { clientApi } from "../services/client";
 import { BAN_VIOLATION_THRESHOLD } from "../constants";
-import { formatDateTime, formatDb } from "../utils/formatting";
+import { DB_UNIT, formatDateTime, formatDb } from "../utils/formatting";
 
 const recentColumns = [
   { key: "when", label: "Date", render: r => formatDateTime(r.occurred_at || r.date) },
   { key: "table", label: "Table", render: r => `Table ${r.table_name}` },
   { key: "what", label: "Activity", render: r => (r.type === "session" ? "Table assignment" : r.category || r.noise_category || "Incident") },
-  { key: "db", label: "dB", numeric: true, render: r => formatDb(r.db_level) }
+  { key: "db", label: DB_UNIT, numeric: true, render: r => formatDb(r.db_level) }
 ];
 
 function StandingCard({ query }) {

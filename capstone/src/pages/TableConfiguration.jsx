@@ -75,8 +75,8 @@ function TableEditor({ table, tables, onSaved, onDelete }) {
       <Input label="Description" value={form.description} onChange={update("description")} error={errors.description} maxLength={500} />
       <Select label="Status" value={form.status} onChange={update("status")} options={TABLE_STATUSES} />
       <div className="form-row">
-        <Input label="Calibration offset (dB)" type="number" step="0.01" value={form.calibration_offset_db} onChange={update("calibration_offset_db")} error={errors.calibration_offset_db}
-          hint="From tools/calibration (docs/CALIBRATION.md). 0 = not calibrated." />
+        <Input label="Offset (dB, added to the estimate)" type="number" step="0.01" value={form.calibration_offset_db} onChange={update("calibration_offset_db")} error={errors.calibration_offset_db}
+          hint="Quick tuning against a phone sound-meter app (DEFENSE_CHECKLIST.md). 0 = no offset. Readings stay estimates." />
         <Input label="Calibration gain" type="number" step="0.001" value={form.calibration_gain} onChange={update("calibration_gain")} error={errors.calibration_gain}
           hint="1 unless the calibration asked for gain + offset." />
       </div>

@@ -41,7 +41,7 @@ export default function ClientRegister() {
   if (done) {
     return (
       <AuthLayout subtitle="Client registration" icon="ti-mail" title="Check your email" intro="If this address can receive email, we sent a link to confirm it and choose your password.">
-        <Link className="btn btn-primary btn-block" to="/client/login">Go to sign in</Link>
+        <Link className="btn btn-primary btn-block" to="/">Go to sign in</Link>
       </AuthLayout>
     );
   }
@@ -68,7 +68,7 @@ export default function ClientRegister() {
       </label>
       {error && <div className="form-error" role="alert">{error}</div>}
       <button className="btn btn-primary btn-block" disabled={submitting || !consent}>{submitting ? "Sending setup link..." : "Continue"}</button>
-      <div className="auth-switch">Already have an account? <Link to="/client/login">Sign in</Link></div>
+      <div className="auth-switch">Already have an account? <Link to="/">Sign in</Link></div>
     </AuthLayout>
   );
 }

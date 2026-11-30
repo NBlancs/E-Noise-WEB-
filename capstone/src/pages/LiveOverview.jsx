@@ -6,7 +6,7 @@ import { IncidentModal } from "../components/incidents/IncidentModal";
 import { AsyncSection } from "../components/common/UiStates";
 import { useTables } from "../hooks/useTables";
 import { useIncidents } from "../hooks/useIncidents";
-import { useRealtime, mergeTable, prependIncident } from "../hooks/useRealtime";
+import { useRealtime, mergeTable, prependIncident, upsertIncident } from "../hooks/useRealtime";
 import { useSystemStatus, MlServiceBadge } from "../hooks/useSystemStatus";
 import { incidentsApi } from "../services/incidents";
 import { tablesApi } from "../services/tables";
@@ -43,6 +43,9 @@ export default function LiveOverview() {
       if (msg.type === "table:update") tablesQuery.setData(prev => mergeTable(prev, msg.table));
       else if (msg.type === "incident:created" && new Date(msg.incident.occurred_at) >= new Date(todayRange.from)) {
         incidentsQuery.setData(prev => prependIncident(prev, msg.incident));
+      } else if (msg.type === "incident:updated" && new Date(msg.incident.occurred_at) >= new Date(todayRange.from)) {
+        // A late sound label decided an Unverified incident.
+        incidentsQuery.setData(prev => upsertIncident(prev, msg.incident));
       }
       setLastUpdated(new Date());
     }

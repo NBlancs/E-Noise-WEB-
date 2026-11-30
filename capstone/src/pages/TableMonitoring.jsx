@@ -121,10 +121,10 @@ function TableDetail({ id }) {
             <div className="mini-stat"><div className="mini-label">24h peak</div><div className="mini-value">{formatDb(table.peak_db)}</div><div className="mini-unit">{DB_UNIT}</div></div>
           </div>
           <div className="muted-small">
-            Thresholds: warning {table.warning_threshold} dB, critical {table.critical_threshold} dB, decided after {table.confirmation_seconds}s of sustained noise.
+            Thresholds: warning {table.warning_threshold} {DB_UNIT}, critical {table.critical_threshold} {DB_UNIT}; an incident is recorded after {table.confirmation_seconds}s at or above critical.
             Last seen {table.sensor_status?.last_seen ? formatDateTime(table.sensor_status.last_seen) : "never"}.
             {table.sensor_status?.raw_db != null && (table.calibration_offset_db !== 0 || table.calibration_gain !== 1) && (
-              <> Node sent {formatDb(table.sensor_status.raw_db)} before calibration (x{table.calibration_gain} {table.calibration_offset_db >= 0 ? "+" : ""}{table.calibration_offset_db} dB).</>
+              <> Node sent {formatDb(table.sensor_status.raw_db)} {DB_UNIT} before the offset (x{table.calibration_gain} {table.calibration_offset_db >= 0 ? "+" : ""}{table.calibration_offset_db} dB).</>
             )}
             {table.sensor_status?.firmware_version && <> Firmware {table.sensor_status.firmware_version}.</>}
             {table.cooldown_until && <> Cooldown until {formatTime(table.cooldown_until)}.</>}

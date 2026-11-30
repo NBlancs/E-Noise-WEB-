@@ -71,7 +71,7 @@ export default function ClientSetPassword() {
   if (state === "complete") {
     return (
       <AuthLayout subtitle="Account setup" icon="ti-circle-check" title="Password set" intro="Your email is confirmed. You can now sign in.">
-        <Link className="btn btn-primary btn-block" to="/client/login">Continue to sign in</Link>
+        <Link className="btn btn-primary btn-block" to="/">Continue to sign in</Link>
       </AuthLayout>
     );
   }
@@ -84,7 +84,7 @@ export default function ClientSetPassword() {
         <Input label="Email" type="email" autoComplete="email" value={email} onChange={setEmail} required />
         {resendMessage && <div className="alert alert-info" role="status">{resendMessage}</div>}
         <button className="btn btn-primary btn-block">Send a new setup email</button>
-        <div className="auth-switch"><Link to="/client/login">Back to sign in</Link></div>
+        <div className="auth-switch"><Link to="/">Back to sign in</Link></div>
       </AuthLayout>
     );
   }
@@ -95,7 +95,7 @@ export default function ClientSetPassword() {
       <Input label="Confirm password" type="password" autoComplete="new-password" value={confirm} onChange={setConfirm} error={fieldErrors.confirm} required />
       {error && <div className="form-error" role="alert">{error}</div>}
       <button className="btn btn-primary btn-block" disabled={saving}>{saving ? "Saving..." : "Confirm email and set password"}</button>
-      <div className="auth-switch"><Link to="/client/login">Cancel</Link></div>
+      <div className="auth-switch"><Link to="/">Cancel</Link></div>
     </AuthLayout>
   );
 }

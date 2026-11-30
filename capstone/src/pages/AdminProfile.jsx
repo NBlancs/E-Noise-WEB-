@@ -19,7 +19,7 @@ export default function AdminProfile() {
 
   const signOut = async () => {
     await logout();
-    navigate("/login", { replace: true });
+    navigate("/admin/login", { replace: true });
   };
 
   const startEdit = () => {

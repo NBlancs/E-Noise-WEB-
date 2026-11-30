@@ -27,7 +27,7 @@ export default function ClientLayout() {
 
   const signOut = async () => {
     await logout();
-    navigate("/client/login", { replace: true });
+    navigate("/", { replace: true });
   };
 
   return (

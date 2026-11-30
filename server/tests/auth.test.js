@@ -117,6 +117,8 @@ test("profile update and password change", async () => {
   const login = await api().post("/api/auth/login").send({ email: admin.email, password: "Another123" });
   assert.equal(login.status, 200);
 
-  const logout = await api().post("/api/auth/logout").set(bearer(admin.token));
+  // The password change signed out the older session; the fresh token works.
+  assert.equal((await api().get("/api/auth/me").set(bearer(admin.token))).status, 401);
+  const logout = await api().post("/api/auth/logout").set(bearer(changed.body.token));
   assert.equal(logout.status, 200);
 });

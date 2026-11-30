@@ -118,13 +118,16 @@ export function parseStatus(raw) {
 }
 
 /**
- * LED command the backend publishes back to the device (retained), so the
- * physical 11-LED array always reflects the same authoritative state the
- * dashboard shows — the device never decides this itself:
- *   { "green": 5, "yellow": 3, "red": 0, "critical": false }
+ * LED command the backend publishes back to the device after every reading,
+ * so the physical 11-LED array always shows the same state as the dashboard
+ * (the device never decides this itself):
+ *   { "green": 5, "yellow": 3, "red": 0, "critical": false, "ts": 1764560000 }
+ * ts = when it was sent (Unix seconds). Firmware 1.2.0+ ignores a command
+ * that is more than 15 s old, so an old state is never shown after a
+ * reconnect. Not retained (mqttClient.js).
  */
-export function buildLedPayload({ green, yellow, red, critical }) {
-  return JSON.stringify({ green, yellow, red, critical: Boolean(critical) });
+export function buildLedPayload({ green, yellow, red, critical }, now = Date.now()) {
+  return JSON.stringify({ green, yellow, red, critical: Boolean(critical), ts: Math.floor(now / 1000) });
 }
 
 /**
