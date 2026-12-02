@@ -87,6 +87,14 @@ const maxStrikesPerDay = readNumber("MAX_STRIKES_PER_DAY", 1, { min: 1, max: 100
 // No new streak starts on a table for this long after one was decided.
 const violationCooldownSeconds = readNumber("VIOLATION_COOLDOWN_SECONDS", 120, { min: 0, max: 86400, integer: true });
 
+// Audio clip requests (telemetryService.js). A table is asked for a clip at
+// most once per cooldown, only right after a fresh critical reading, and not
+// while its previous clip is still on its way or being classified (that wait
+// ends after the pending timeout, so a lost clip can't block requests).
+const audioRequestCooldownSeconds = readNumber("AUDIO_REQUEST_COOLDOWN_SECONDS", 10, { min: 1, max: 3600 });
+const audioFreshReadingSeconds = readNumber("AUDIO_FRESH_READING_SECONDS", 3, { min: 0, max: 60 });
+const audioPendingTimeoutSeconds = readNumber("AUDIO_PENDING_TIMEOUT_SECONDS", 25, { min: 1, max: 3600 });
+
 // LED band edges (src/utils/ledLogic.js). PROVISIONAL until calibration:
 // green LEDs count up from this "quiet floor" to the warning threshold, and
 // the 2nd red LED lights this many dB above the critical threshold.
@@ -160,6 +168,9 @@ export const env = {
   minConfidence,
   maxStrikesPerDay,
   violationCooldownSeconds,
+  audioRequestCooldownSeconds,
+  audioFreshReadingSeconds,
+  audioPendingTimeoutSeconds,
   ledGreenFloorDb,
   ledRedStepDb,
   defaultWarningThreshold: thresholdDefaults.warning,

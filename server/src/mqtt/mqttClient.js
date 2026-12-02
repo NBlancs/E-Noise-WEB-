@@ -13,22 +13,18 @@ import {
   buildAudioRequestPayload
 } from "./topics.js";
 import { ingestTelemetry, ingestStatus, ingestAudioClip, noteNodeMessage } from "../services/telemetryService.js";
+import { runInNodeQueue } from "../services/nodeQueue.js";
 import * as tablesModel from "../models/tablesModel.js";
 
 let client = null;
 
 // Messages from the same node are handled one after another (in order), so
 // the confirmation rule never runs twice at once for one table. Different
-// nodes still run in parallel.
-const nodeQueues = new Map();
+// nodes still run in parallel (services/nodeQueue.js).
 function runInOrder(nodeId, task) {
-  const previous = nodeQueues.get(nodeId) || Promise.resolve();
-  const next = previous.then(task).then(() => noteNodeMessage()).catch(err => console.error(`[mqtt] Failed to process message from ${nodeId}:`, err.message));
-  nodeQueues.set(nodeId, next);
-  next.finally(() => {
-    if (nodeQueues.get(nodeId) === next) nodeQueues.delete(nodeId);
-  });
-  return next;
+  return runInNodeQueue(nodeId, task)
+    .then(() => noteNodeMessage())
+    .catch(err => console.error(`[mqtt] Failed to process message from ${nodeId}:`, err.message));
 }
 
 /**
@@ -82,7 +78,9 @@ export function connectMqtt() {
     if (topic.endsWith("/telemetry")) {
       const parsed = parseTelemetry(payload);
       if (parsed.error) return console.warn(`[mqtt] Bad telemetry from ${nodeId}: ${parsed.error}`);
-      runInOrder(nodeId, () => ingestTelemetry(nodeId, parsed, { now: receivedAt }));
+      // wallClock: a reading that waited too long in the queue is no longer
+      // "fresh", so it does not trigger an audio request.
+      runInOrder(nodeId, () => ingestTelemetry(nodeId, parsed, { now: receivedAt, wallClock: () => new Date() }));
     } else if (topic.endsWith("/status")) {
       const parsed = parseStatus(payload);
       if (parsed.error) return console.warn(`[mqtt] Bad status from ${nodeId}: ${parsed.error}`);
@@ -91,7 +89,8 @@ export function connectMqtt() {
       runInOrder(nodeId, () => ingestStatus(nodeId, parsed, { retained: Boolean(packet?.retain) }));
     } else if (topic.endsWith("/audio")) {
       // Binary WAV clip. Classification can take seconds (or the ML
-      // service may be asleep), so it does not hold up the telemetry queue.
+      // service may be asleep), so it does not hold up the telemetry queue;
+      // only storing the label runs in the node's queue (ingestAudioClip).
       // The buffer only lives in memory; it is never written to disk.
       ingestAudioClip(nodeId, payload, { now: receivedAt }).catch(err => console.error(`[mqtt] Audio from ${nodeId} failed:`, err.message));
     }

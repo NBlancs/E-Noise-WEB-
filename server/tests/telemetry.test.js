@@ -14,6 +14,7 @@ import { serializeTable } from "../src/services/tablesService.js";
 import { computeLedCounts } from "../src/utils/ledLogic.js";
 import { env } from "../src/config/env.js";
 import { checkMlHealth, resetMlHealth } from "../src/services/mlClient.js";
+import { runInNodeQueue } from "../src/services/nodeQueue.js";
 
 let fakeMl;
 const DEAD_ML = "http://127.0.0.1:9";
@@ -426,14 +427,91 @@ test("the violation goes to whoever sat there when the streak started", async ()
   assert.equal((await violations(table.id))[0].occupant_id, first.id);
 });
 
-test("audio is requested at the streak start, then every 5 s", async () => {
+const lastRequest = async tableId => {
+  const value = (await status(tableId)).last_audio_requested_at;
+  return value ? new Date(value).getTime() : null;
+};
+
+test("audio request: one request right after a fresh critical reading", async () => {
+  const { table, reading } = await setup({ confirmation_seconds: 30 });
+  await reading(0, 50);
+  assert.equal(await lastRequest(table.id), null, "a quiet reading never asks for a clip");
+  await reading(1, 70);
+  assert.equal(await lastRequest(table.id), at(1).getTime(), "asked at the streak start");
+});
+
+test("audio request cooldown: at most one request every 10 s, also when streaks restart", async () => {
   const { table, reading } = await setup({ confirmation_seconds: 30 });
   await reading(0, 70);
-  assert.equal(new Date((await status(table.id)).last_audio_requested_at).getTime(), at(0).getTime());
+  assert.equal(await lastRequest(table.id), at(0).getTime());
   await loud(reading, 1, 4);
-  assert.equal(new Date((await status(table.id)).last_audio_requested_at).getTime(), at(0).getTime(), "throttled");
-  await reading(5, 70);
-  assert.equal(new Date((await status(table.id)).last_audio_requested_at).getTime(), at(5).getTime());
+  // Gap > 5 s: the streak is discarded and a new one starts at 8 s. The old
+  // code forced a request at every streak start; now the cooldown still holds.
+  await reading(8, 70);
+  await reading(9, 70);
+  assert.equal(await lastRequest(table.id), at(0).getTime(), "no request within 10 s");
+  await reading(10, 70);
+  assert.equal(await lastRequest(table.id), at(10).getTime(), "asked again after 10 s (the first clip never came)");
+  await loud(reading, 11, 19);
+  assert.equal(await lastRequest(table.id), at(10).getTime());
+});
+
+test("audio request: no request when the critical reading is not fresh", async () => {
+  const { node, table } = await setup({ confirmation_seconds: 30 });
+  // The reading arrived at 0 s but is only processed at 5 s (a slow queue).
+  await ingestTelemetry(node, { db_level: 70 }, { now: at(0), wallClock: () => at(5) });
+  assert.equal(await lastRequest(table.id), null, "a 5 s old reading does not ask for a clip");
+  assert.ok((await status(table.id)).monitoring_since, "the streak itself still starts");
+  // Exactly 3 s old still counts as fresh.
+  await ingestTelemetry(node, { db_level: 70 }, { now: at(1), wallClock: () => at(4) });
+  assert.equal(await lastRequest(table.id), at(1).getTime());
+});
+
+test("audio request: none while the previous clip is being classified (25 s limit)", async () => {
+  env.mlServiceUrl = fakeMl.url;
+  let release;
+  fakeMl.setResponse(() => new Promise(resolve => {
+    release = () => resolve({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" });
+  }));
+  try {
+    const { node, table, reading } = await setup({ confirmation_seconds: 60 });
+    await reading(0, 70);
+    const clip = ingestAudioClip(node, fakeWav(), { now: at(1) }); // still classifying
+    await loud(reading, 1, 12);
+    assert.equal(await lastRequest(table.id), at(0).getTime(), "no request while the clip is classified");
+    release();
+    await clip;
+    assert.equal((await status(table.id)).streak_labels.length, 1, "the label was stored");
+    await reading(13, 70);
+    assert.equal(await lastRequest(table.id), at(13).getTime(), "next request once the result is in");
+
+    // A clip that never finishes classifying blocks requests for 25 s at most.
+    const stuck = ingestAudioClip(node, fakeWav(), { now: at(14) });
+    await loud(reading, 14, 37);
+    assert.equal(await lastRequest(table.id), at(13).getTime());
+    await reading(38, 70);
+    assert.equal(await lastRequest(table.id), at(38).getTime(), "25 s after the request the wait ends");
+    release();
+    await stuck;
+  } finally {
+    fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" }));
+  }
+});
+
+test("a clip's label is stored in the node's queue, after the reading being processed", async () => {
+  env.mlServiceUrl = fakeMl.url;
+  fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" }));
+  const { node, table, reading } = await setup({ confirmation_seconds: 30 });
+  await reading(0, 70);
+  let releaseReading;
+  const held = runInNodeQueue(node, () => new Promise(resolve => (releaseReading = resolve)));
+  const clip = ingestAudioClip(node, fakeWav(), { now: at(1) });
+  await new Promise(resolve => setTimeout(resolve, 200)); // classification is done by now
+  assert.equal((await status(table.id)).streak_labels.length, 0, "waits for the reading in progress");
+  releaseReading();
+  await held;
+  await clip;
+  assert.equal((await status(table.id)).streak_labels.length, 1, "then the label is stored");
 });
 
 test("audio clips append labels to the streak atomically", async () => {
