@@ -171,7 +171,8 @@ export async function lightBulbIfStillLoud(tableId, incidentId) {
 }
 
 // Marks that an audio clip was just requested (app clock), for the
-// 5-second throttle and the "only accept audio we asked for" check.
+// "only accept audio we asked for" check. (The request cooldown itself is
+// kept in memory, telemetryService.maybeRequestAudio.)
 export async function markAudioRequested(tableId, at = new Date().toISOString()) {
   const { rows } = await query(
     `UPDATE sensor_status SET last_audio_requested_at = $2, updated_at = NOW() WHERE table_id = $1 RETURNING *`,

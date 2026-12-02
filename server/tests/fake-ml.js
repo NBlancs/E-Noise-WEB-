@@ -8,13 +8,14 @@ export async function startFakeMl(respond = () => ({ category: "Loud Conversatio
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on("data", chunk => chunks.push(chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       requests.push({ url: req.url, headers: req.headers, body: Buffer.concat(chunks) });
       if (req.url === "/health") {
         res.writeHead(200, { "Content-Type": "application/json" });
         return res.end(JSON.stringify({ status: "ok", model_loaded: true }));
       }
-      const answer = respond(requests[requests.length - 1]);
+      // `respond` may return a promise (a test holding a clip "in classification").
+      const answer = await respond(requests[requests.length - 1]);
       if (typeof answer === "number") {
         res.writeHead(answer);
         return res.end();

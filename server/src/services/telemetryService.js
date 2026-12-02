@@ -10,6 +10,7 @@ import { serializeTable } from "./tablesService.js";
 import { broadcastTableUpdate, broadcastIncidentCreated, broadcastIncidentUpdated } from "../realtime/wsServer.js";
 import { publishLedState, requestAudioClip } from "../mqtt/mqttClient.js";
 import { classifyAudioClip } from "./mlClient.js";
+import { runInNodeQueue } from "./nodeQueue.js";
 import { isLikelyWav } from "../mqtt/topics.js";
 
 // ---- Timing rules (seconds) -----------------------------------------------
@@ -18,8 +19,8 @@ export const DIP_TOLERANCE_SECONDS = 2;
 // Devices send one reading per second. A longer silence means we can't
 // know the table stayed loud: an unrecorded streak is discarded.
 export const MAX_READING_GAP_SECONDS = 5;
-// Ask for a new audio clip at the streak start, then this often.
-export const AUDIO_RECLASSIFY_SECONDS = 5;
+// Audio requests: env.audioRequestCooldownSeconds (10), audioFreshReadingSeconds (3)
+// and audioPendingTimeoutSeconds (25), see maybeRequestAudio below.
 // LATE_LABEL_SECONDS (labels still accepted 15 s after a streak) lives in violationRules.js.
 // A clip on /audio is only accepted this long after we asked for one.
 export const AUDIO_ACCEPT_WINDOW_SECONDS = 10;
@@ -27,6 +28,17 @@ export const AUDIO_ACCEPT_WINDOW_SECONDS = 10;
 const secondsBetween = (later, earlier) => (new Date(later).getTime() - new Date(earlier).getTime()) / 1000;
 const iso = date => new Date(date).toISOString();
 const warnedUnknownNodeIds = new Set();
+
+// Per-table audio request state, in memory only (a restart forgets it; at
+// worst one extra request is sent). table id -> { lastCriticalAt,
+// lastRequestAt, pendingSince, clipArrived }. pendingSince = a clip was
+// requested and its result has not been handled yet; clipArrived = that clip
+// is here and being classified.
+const audioRequests = new Map();
+const audioStateFor = tableId => {
+  if (!audioRequests.has(tableId)) audioRequests.set(tableId, { lastCriticalAt: null, lastRequestAt: null, pendingSince: null, clipArrived: false });
+  return audioRequests.get(tableId);
+};
 
 /**
  * Per-node calibration (docs/CALIBRATION.md): the table row holds the
@@ -48,8 +60,13 @@ export function applyCalibration(rawDb, table) {
  *
  * mqttClient.js processes messages for the same node one at a time, so two
  * readings can never run the engine at the same moment for one table.
+ *
+ * `wallClock` returns the current time when the engine runs (mqttClient.js
+ * passes the real clock). A reading that waited longer than
+ * AUDIO_FRESH_READING_SECONDS before it was processed no longer triggers an
+ * audio request. Defaults to `now` (the tests' simulated time).
  */
-export async function ingestTelemetry(nodeId, { db_level: rawDb, classification, confidence, timestamp, fw }, { now: clock } = {}) {
+export async function ingestTelemetry(nodeId, { db_level: rawDb, classification, confidence, timestamp, fw }, { now: clock, wallClock } = {}) {
   const table = await tablesModel.findBySensorNodeId(nodeId);
   if (!table) {
     if (!warnedUnknownNodeIds.has(nodeId)) {
@@ -80,7 +97,11 @@ export async function ingestTelemetry(nodeId, { db_level: rawDb, classification,
     seenAt: iso(now)
   });
 
-  const ledCritical = await runConfirmationEngine(table, db_level, previous, now);
+  // Remember when this table last had a critical reading (audio request rule).
+  if (db_level >= Number(table.critical_threshold)) audioStateFor(table.id).lastCriticalAt = now;
+  const audioClock = wallClock || (() => now);
+
+  const ledCritical = await runConfirmationEngine(table, db_level, previous, now, audioClock);
 
   publishLedState(nodeId, { ...computeLedCounts(db_level, table), critical: ledCritical });
   broadcastTableUpdate(await serializeTable(table));
@@ -93,7 +114,8 @@ export async function ingestTelemetry(nodeId, { db_level: rawDb, classification,
  *
  * 1. A streak starts at the first reading >= critical_threshold (unless the
  *    table is in its cooldown). Dips of up to DIP_TOLERANCE_SECONDS don't
- *    end it. Audio is requested at the start and every 5 s.
+ *    end it. Audio is requested at the start, then at most every 10 s
+ *    (maybeRequestAudio).
  * 2. Once it lasted confirmation_seconds the incident is recorded right
  *    away, with whatever labels arrived so far (decideVerdict):
  *      most usable labels are violation sounds  -> CONFIRMED (strike)
@@ -109,7 +131,7 @@ export async function ingestTelemetry(nodeId, { db_level: rawDb, classification,
  * State lives in sensor_status, so a restart doesn't lose it. Returns the
  * new led_critical value.
  */
-async function runConfirmationEngine(table, dbLevel, previous, now) {
+async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) {
   const loud = dbLevel >= Number(table.critical_threshold);
   const required = Number(table.confirmation_seconds);
   let streak = previous;
@@ -133,7 +155,7 @@ async function runConfirmationEngine(table, dbLevel, previous, now) {
         if (loud) {
           await sensorStatusModel.continueStreak(table.id, iso(now), dbLevel);
           // Still waiting for a sound label: keep asking for clips.
-          if (streak.label_incident_id) await maybeRequestAudio(table, streak, now);
+          if (streak.label_incident_id) await maybeRequestAudio(table, now, audioClock);
         }
         return Boolean(streak.led_critical);
       }
@@ -151,27 +173,29 @@ async function runConfirmationEngine(table, dbLevel, previous, now) {
         return false;
       }
       await sensorStatusModel.endStreak(table.id);
-      return startStreakIfAllowed(table, streak, dbLevel, now, loud);
+      return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock);
     }
 
     // Live streak, not recorded yet.
     if (loud) {
       streak = await sensorStatusModel.continueStreak(table.id, iso(now), dbLevel);
-      await maybeRequestAudio(table, streak, now);
+      await maybeRequestAudio(table, now, audioClock);
     }
     if (secondsBetween(now, streak.monitoring_since) < required) return false;
     return decide(table, streak, now, { live: true });
   }
 
-  return startStreakIfAllowed(table, streak, dbLevel, now, loud);
+  return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock);
 }
 
-async function startStreakIfAllowed(table, status, dbLevel, now, loud) {
+async function startStreakIfAllowed(table, status, dbLevel, now, loud, audioClock) {
   if (!loud) return false;
   if (status.cooldown_until && new Date(status.cooldown_until) > now) return false;
-  const streak = await sensorStatusModel.startStreak(table.id, iso(now), dbLevel);
-  // The table just reached the critical level: ask for a clip right away.
-  await maybeRequestAudio(table, streak, now, { force: true });
+  await sensorStatusModel.startStreak(table.id, iso(now), dbLevel);
+  // The table just reached the critical level: ask for a clip (same rules
+  // as every other request, so a streak that keeps restarting can't flood
+  // the node with requests).
+  await maybeRequestAudio(table, now, audioClock);
   return false;
 }
 
@@ -184,12 +208,43 @@ async function finishStreak(table, now, { decided }) {
   await sensorStatusModel.endStreak(table.id, { cooldownUntil, labelUntil: lateLabelDeadline(now) });
 }
 
-// Ask the device for an audio clip (streak start, then every 5 s).
-async function maybeRequestAudio(table, streak, now, { force = false } = {}) {
-  const last = streak?.last_audio_requested_at;
-  if (!force && last && secondsBetween(now, last) < AUDIO_RECLASSIFY_SECONDS) return;
+/**
+ * Asks the device for an audio clip, but only when all of these hold:
+ *  - a critical reading arrived at most AUDIO_FRESH_READING_SECONDS ago
+ *    (measured with `audioClock`, the time the engine is running now);
+ *  - the last request was at least AUDIO_REQUEST_COOLDOWN_SECONDS ago;
+ *  - the previous clip is not still on its way (that wait ends when the
+ *    AUDIO_ACCEPT_WINDOW_SECONDS closes: a later clip is rejected anyway)
+ *    and not still being classified (that wait ends when the result is
+ *    handled, or AUDIO_PENDING_TIMEOUT_SECONDS after the request).
+ * Returns true if a request was sent.
+ */
+async function maybeRequestAudio(table, now, audioClock) {
+  const state = audioStateFor(table.id);
+  if (!state.lastCriticalAt || secondsBetween(audioClock(), state.lastCriticalAt) > env.audioFreshReadingSeconds) return false;
+  if (state.lastRequestAt && secondsBetween(now, state.lastRequestAt) < env.audioRequestCooldownSeconds) return false;
+  if (state.pendingSince) {
+    const waited = secondsBetween(now, state.pendingSince);
+    if (!state.clipArrived && waited < AUDIO_ACCEPT_WINDOW_SECONDS) return false; // clip still on its way
+    if (state.clipArrived && waited < env.audioPendingTimeoutSeconds) return false; // clip still being classified
+  }
+
+  state.lastRequestAt = now;
+  state.pendingSince = now;
+  state.clipArrived = false;
   requestAudioClip(table.sensor_node_id);
   await sensorStatusModel.markAudioRequested(table.id, iso(now));
+  return true;
+}
+
+// The requested clip was handled (label stored, or the ML service gave no
+// answer): the next request may go out once the cooldown has passed.
+function finishAudioRequest(tableId) {
+  const state = audioRequests.get(tableId);
+  if (state) {
+    state.pendingSince = null;
+    state.clipArrived = false;
+  }
 }
 
 /**
@@ -264,6 +319,11 @@ async function applyLateLabel(table, status, now) {
  * service and store only the label; the audio itself is never saved.
  * During a streak (or while an UNVERIFIED incident waits for a late label)
  * the label is appended to streak_labels atomically.
+ *
+ * Classification runs outside the node's queue (it can take seconds), but
+ * storing the label runs inside it (nodeQueue.js), after any reading that is
+ * being processed. So a label can't slip in between the engine reading the
+ * labels and the new incident starting to wait for one.
  */
 export async function ingestAudioClip(nodeId, wavBuffer, { now: clock } = {}) {
   const table = await tablesModel.findBySensorNodeId(nodeId);
@@ -284,12 +344,20 @@ export async function ingestAudioClip(nodeId, wavBuffer, { now: clock } = {}) {
     return;
   }
 
-  const result = await classifyAudioClip(wavBuffer);
-  if (!result) return; // ML service asleep or down: everything else keeps working
+  // The requested clip is here: no new request while it is being classified.
+  audioStateFor(table.id).clipArrived = true;
+  try {
+    const result = await classifyAudioClip(wavBuffer);
+    if (!result) return; // ML service asleep or down: everything else keeps working
 
-  const updated = await sensorStatusModel.appendStreakLabel(table.id, { ...result, at: iso(now) });
-  await applyLateLabel(table, updated, now);
-  broadcastTableUpdate(await serializeTable(table));
+    await runInNodeQueue(nodeId, async () => {
+      const updated = await sensorStatusModel.appendStreakLabel(table.id, { ...result, at: iso(now) });
+      await applyLateLabel(table, updated, now);
+      broadcastTableUpdate(await serializeTable(table));
+    });
+  } finally {
+    finishAudioRequest(table.id);
+  }
 }
 
 /**
