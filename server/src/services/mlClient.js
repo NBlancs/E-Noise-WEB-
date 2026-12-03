@@ -1,5 +1,5 @@
 import { env } from "../config/env.js";
-import { ML_CATEGORIES } from "../data/constants.js";
+import { ML_CATEGORIES, ML_UNCLASSIFIED } from "../data/constants.js";
 
 // Thin HTTP client for the Python ML service (ml-service/, YAMNet). The
 // Node backend never runs inference itself: it forwards a raw WAV clip and
@@ -54,7 +54,7 @@ export async function classifyAudioClip(wavBuffer) {
   try {
     const res = await fetch(`${env.mlServiceUrl}/classify`, {
       method: "POST",
-      headers: headers({ "Content-Type": "audio/wav" }),
+      headers: headers({ "Content-Type": "audio/wav", "X-Min-Confidence": String(env.minConfidence) }),
       body: wavBuffer,
       // A sleeping host can take a while to wake up; don't hang forever.
       signal: AbortSignal.timeout(15000)
@@ -70,7 +70,8 @@ export async function classifyAudioClip(wavBuffer) {
 
     health = "online";
     const data = await res.json();
-    if (!ML_CATEGORIES.includes(data.category) || typeof data.confidence !== "number" || data.confidence < 0 || data.confidence > 1) {
+    if (!data || (data.category !== ML_UNCLASSIFIED && !ML_CATEGORIES.includes(data.category)) ||
+        !Number.isFinite(data.confidence) || data.confidence < 0 || data.confidence > 1) {
       console.warn("[ml-client] Unexpected response shape from ML service:", data);
       return null;
     }

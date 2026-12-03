@@ -2,6 +2,7 @@
 // 014), the firmware comments and ml-service/category_mapping.py. Keep the
 // strings identical. Exactly five ML sound categories.
 export const ML_CATEGORIES = ["Loud Conversation", "Mobile Phone Noise", "Music", "Impact Noise", "Ambient Baseline"];
+export const ML_UNCLASSIFIED = "Unclassified";
 
 // Only these categories can become a CONFIRMED violation. Every other loud
 // sound is logged as IGNORED for review (no strike, no critical bulb, no

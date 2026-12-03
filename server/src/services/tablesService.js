@@ -1,3 +1,4 @@
+import { ML_UNCLASSIFIED } from "../data/constants.js";
 import * as tablesModel from "../models/tablesModel.js";
 import * as sensorStatusModel from "../models/sensorStatusModel.js";
 import * as noiseReadingsModel from "../models/noiseReadingsModel.js";
@@ -70,7 +71,8 @@ export async function serializeTable(table) {
   // Prefer the live value from MQTT (sensor_status); fall back to the latest
   // stored reading so a table still shows something before the first message.
   const dbLevel = sensorStatus?.current_db != null ? Number(sensorStatus.current_db) : reading?.db_level != null ? Number(reading.db_level) : null;
-  const classification = sensorStatus?.classification ?? reading?.classification ?? null;
+  const classification = sensorStatus?.classification ?? (sensorStatus?.confidence != null
+    ? ML_UNCLASSIFIED : reading?.classification ?? null);
   const confidence = sensorStatus?.confidence != null ? Number(sensorStatus.confidence) : reading?.confidence != null ? Number(reading.confidence) : null;
 
   return {

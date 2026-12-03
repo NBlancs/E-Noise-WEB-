@@ -9,7 +9,7 @@
 // critical bulb). No usable label = UNVERIFIED; any other sound = IGNORED
 // ("not a violation"). An admin can still confirm either one by hand.
 import { env } from "../config/env.js";
-import { ML_CATEGORIES, VIOLATION_CATEGORIES } from "../data/constants.js";
+import { ML_CATEGORIES, ML_UNCLASSIFIED, VIOLATION_CATEGORIES } from "../data/constants.js";
 
 export { VIOLATION_CATEGORIES };
 
@@ -31,7 +31,8 @@ const result = (verdict, status, filter_reason, best) => ({
   top_class: best?.top_class ?? null
 });
 
-const isKnown = label => label && ML_CATEGORIES.includes(label.category) && Number.isFinite(Number(label.confidence));
+const isKnown = label => label && (label.category === ML_UNCLASSIFIED || ML_CATEGORIES.includes(label.category)) &&
+  Number.isFinite(Number(label.confidence));
 const byConfidence = (a, b) => Number(b.confidence) - Number(a.confidence);
 
 /**
@@ -64,7 +65,7 @@ export function decideVerdict(labels, { minConfidence = MIN_CONFIDENCE, violatio
   const known = (Array.isArray(labels) ? labels : []).filter(isKnown).map(l => ({ ...l, confidence: Number(l.confidence), top_class: l.top_class ?? null }));
   if (!known.length) return result("UNVERIFIED", "UNVERIFIED", "no_classification", null);
 
-  const confident = known.filter(l => l.confidence >= minConfidence);
+  const confident = known.filter(l => l.category !== ML_UNCLASSIFIED && l.confidence >= minConfidence);
   if (!confident.length) {
     // Keep the best guess for review, but an unverified event has no category.
     const best = [...known].sort(byConfidence)[0];

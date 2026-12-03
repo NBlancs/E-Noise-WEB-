@@ -299,10 +299,10 @@ async function applyLateLabel(table, status, now) {
   if (status.label_until && new Date(status.label_until) < now) return;
 
   const verdict = decideVerdict(status.streak_labels || []);
-  if (verdict.status === "UNVERIFIED") return;
+  if (verdict.filter_reason === "no_classification") return;
 
   const incident = await resolveUnverifiedIncident(incidentId, verdict);
-  await sensorStatusModel.clearLabelPending(table.id, incidentId);
+  if (verdict.status !== "UNVERIFIED") await sensorStatusModel.clearLabelPending(table.id, incidentId);
   if (!incident) return; // an admin reviewed it in the meantime
 
   if (incident.status === "CONFIRMED" && await sensorStatusModel.lightBulbIfStillLoud(table.id, incidentId)) {

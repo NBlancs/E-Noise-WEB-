@@ -1,5 +1,6 @@
 import { query } from "../config/db.js";
 import { env } from "../config/env.js";
+import { ML_UNCLASSIFIED } from "../data/constants.js";
 
 // The one place that decides whether a sensor is online: the device said so
 // (is_online) AND it reported within the last `staleSeconds`. Without the
@@ -198,7 +199,7 @@ export async function appendStreakLabel(tableId, { category, confidence, top_cla
          updated_at = NOW()
      WHERE table_id = $1
      RETURNING *`,
-    [tableId, category, confidence, label, at]
+    [tableId, category === ML_UNCLASSIFIED ? null : category, confidence, label, at]
   );
   return rows[0] || null;
 }
