@@ -15,12 +15,18 @@ const queues = new Map();
  * the tasks queued after it.
  */
 export function runInNodeQueue(nodeId, task) {
-  const previous = queues.get(nodeId) || Promise.resolve();
+  const key = nodeId.toLowerCase(); // table lookup is case-insensitive
+  const previous = queues.get(key) || Promise.resolve();
   const result = previous.then(task);
   const tail = result.catch(() => {});
-  queues.set(nodeId, tail);
+  queues.set(key, tail);
   tail.then(() => {
-    if (queues.get(nodeId) === tail) queues.delete(nodeId);
+    if (queues.get(key) === tail) queues.delete(key);
   });
   return result;
+}
+
+/** Drain work accepted before the broker connection closed. */
+export function drainNodeQueues() {
+  return Promise.all(queues.values());
 }

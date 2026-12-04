@@ -32,7 +32,7 @@ export async function findById(id, client) {
  * NO KEY UPDATE (not plain UPDATE) so it doesn't block foreign-key checks.
  */
 export async function findByIdForUpdate(id, client) {
-  const { rows } = await client.query(`SELECT ${COLUMNS} FROM occupants WHERE id = $1 FOR NO KEY UPDATE`, [id]);
+  const { rows } = await runnerFor(client).query(`SELECT ${COLUMNS} FROM occupants WHERE id = $1 FOR NO KEY UPDATE`, [id]);
   return rows[0] || null;
 }
 

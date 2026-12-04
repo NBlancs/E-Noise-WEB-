@@ -1,16 +1,18 @@
 import * as tablesModel from "../models/tablesModel.js";
 import * as sensorStatusModel from "../models/sensorStatusModel.js";
-import { markBulbTriggered } from "../models/incidentsModel.js";
 import { addReading } from "./readingWindows.js";
 import { env } from "../config/env.js";
-import { computeLedCounts } from "../utils/ledLogic.js";
-import { decideVerdict, LATE_LABEL_SECONDS } from "../utils/violationRules.js";
-import { createIncident, resolveUnverifiedIncident } from "./incidentsService.js";
-import { serializeTable } from "./tablesService.js";
-import { broadcastTableUpdate, broadcastIncidentCreated, broadcastIncidentUpdated } from "../realtime/wsServer.js";
-import { publishLedState, requestAudioClip } from "../mqtt/mqttClient.js";
+import { computeLedCounts, computeStatus } from "../utils/ledLogic.js";
+import { describeViolationSound, LATE_LABEL_SECONDS } from "../utils/violationRules.js";
+import { createAutomaticIncident, updateAutomaticSoundLabel } from "./incidentsService.js";
+import { broadcastIncidentCreated, broadcastIncidentUpdated } from "../realtime/wsServer.js";
+import { queueTableUpdate } from "../realtime/tableUpdates.js";
+import {
+  publishLedState, publishCriticalState, publishNodeConfiguration, resendNodeConfiguration, requestAudioClip
+} from "../mqtt/mqttClient.js";
 import { classifyAudioClip } from "./mlClient.js";
 import { runInNodeQueue } from "./nodeQueue.js";
+import { monotonicNow } from "./latencyTrace.js";
 import { isLikelyWav } from "../mqtt/topics.js";
 
 // ---- Timing rules (seconds) -----------------------------------------------
@@ -24,6 +26,7 @@ export const MAX_READING_GAP_SECONDS = 5;
 // LATE_LABEL_SECONDS (labels still accepted 15 s after a streak) lives in violationRules.js.
 // A clip on /audio is only accepted this long after we asked for one.
 export const AUDIO_ACCEPT_WINDOW_SECONDS = 10;
+const CLIPS_PER_STREAK = 3;
 
 const secondsBetween = (later, earlier) => (new Date(later).getTime() - new Date(earlier).getTime()) / 1000;
 const iso = date => new Date(date).toISOString();
@@ -66,8 +69,12 @@ export function applyCalibration(rawDb, table) {
  * AUDIO_FRESH_READING_SECONDS before it was processed no longer triggers an
  * audio request. Defaults to `now` (the tests' simulated time).
  */
-export async function ingestTelemetry(nodeId, { db_level: rawDb, classification, confidence, timestamp, fw }, { now: clock, wallClock } = {}) {
-  const table = await tablesModel.findBySensorNodeId(nodeId);
+export async function ingestTelemetry(
+  nodeId, { db_level: rawDb, classification, confidence, timestamp, fw, seq, boot_id, config_version },
+  { now: clock, wallClock, trace } = {}
+) {
+  if (!Number.isFinite(rawDb) || rawDb < 0 || rawDb > 200) return;
+  const table = await tablesModel.findTelemetryTable(nodeId);
   if (!table) {
     if (!warnedUnknownNodeIds.has(nodeId)) {
       warnedUnknownNodeIds.add(nodeId);
@@ -77,69 +84,73 @@ export async function ingestTelemetry(nodeId, { db_level: rawDb, classification,
   }
 
   const now = clock ? new Date(clock) : new Date();
-  const previous = await sensorStatusModel.findByTableId(table.id);
+  const previous = table.previous_status;
   if (!previous) return;
 
   // Everything from here on (stored reading, thresholds, LEDs, violations)
   // uses the calibrated value.
   const db_level = applyCalibration(rawDb, table);
 
-  // Stored as part of the table's 10 s window (readingWindows.js); the
-  // engine below still sees this reading on its own, right now.
-  await addReading(table.id, { db_level, classification, confidence, at: timestamp || now });
-  await sensorStatusModel.recordTelemetry(table.id, {
-    current_db: db_level,
-    raw_db: rawDb,
-    firmware_version: fw,
-    classification,
-    confidence,
-    clearClassification: !classification && db_level < Number(table.warning_threshold),
-    seenAt: iso(now)
-  });
+  try {
+    const stored = await sensorStatusModel.recordTelemetry(table.id, {
+      current_db: db_level,
+      raw_db: rawDb,
+      firmware_version: fw,
+      classification,
+      confidence,
+      clearClassification: !classification && db_level < Number(table.warning_threshold),
+      seenAt: iso(now),
+      configVersion: config_version
+    });
+    if (!stored) return;
 
-  // Remember when this table last had a critical reading (audio request rule).
-  if (db_level >= Number(table.critical_threshold)) audioStateFor(table.id).lastCriticalAt = now;
-  const audioClock = wallClock || (() => now);
-
-  const ledCritical = await runConfirmationEngine(table, db_level, previous, now, audioClock);
-
-  publishLedState(nodeId, { ...computeLedCounts(db_level, table), critical: ledCritical });
-  broadcastTableUpdate(await serializeTable(table));
+    // Remember when this table last had a critical reading (audio request rule).
+    if (db_level >= Number(table.critical_threshold)) audioStateFor(table.id).lastCriticalAt = now;
+    const audioClock = wallClock || (() => now);
+    const activeViolation = await runConfirmationEngine(table, db_level, previous, now, audioClock);
+    const ledCritical = activeViolation && computeStatus(db_level, table) === "CRITICAL" && table.status !== "PAUSED";
+    if (config_version === Number(table.led_config_version)) {
+      publishCriticalState(nodeId, ledCritical, { seq, boot_id }, trace);
+    } else {
+      publishLedState(nodeId, { ...computeLedCounts(db_level, table), critical: ledCritical, seq, boot_id }, trace);
+    }
+    if (config_version !== undefined) resendNodeConfiguration(table, nodeId, config_version);
+  } finally {
+    // Keep the history window in the ordered task, after the LED decision.
+    // A failed incident decision still contributes to the history window.
+    if (trace) {
+      trace.phase = "history_after_led";
+      trace.historyStartedAt = monotonicNow();
+    }
+    await addReading(table.id, { db_level, classification, confidence, at: timestamp || now });
+    if (trace) trace.historyFinishedAt = monotonicNow();
+  }
+  queueTableUpdate(table, trace);
 }
 
 /**
- * The confirmation engine. Recording an incident depends ONLY on the dB
- * level and the table's confirmation_seconds; the sound label never decides
- * whether an incident exists, only whether it earns a strike:
- *
- * 1. A streak starts at the first reading >= critical_threshold (unless the
- *    table is in its cooldown). Dips of up to DIP_TOLERANCE_SECONDS don't
- *    end it. Audio is requested at the start, then at most every 10 s
- *    (maybeRequestAudio).
- * 2. Once it lasted confirmation_seconds the incident is recorded right
- *    away, with whatever labels arrived so far (decideVerdict):
- *      most usable labels are violation sounds  -> CONFIRMED (strike)
- *      usable labels, mostly other sounds       -> IGNORED ("not a violation")
- *      no usable label (ML down, slow, unsure)  -> UNVERIFIED
- * 3. An UNVERIFIED incident still takes labels that arrive while the streak
- *    lasts and up to LATE_LABEL_SECONDS after it ends (applyLateLabel).
- * 4. The critical bulb lights only for a CONFIRMED incident while the noise
- *    is still going.
- * 5. A streak that ends early is dropped; one interrupted by a reading gap
- *    is discarded. A recorded streak starts the cooldown.
- *
- * State lives in sensor_status, so a restart doesn't lose it. Returns the
- * new led_critical value.
+ * A valid reading at or above critical starts a streak. Confirmation uses
+ * a later loud reading and the configured duration. Verified quiet re-arms
+ * the table. A gap after a confirmed streak uses the reconnect cooldown.
  */
 async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) {
   const loud = dbLevel >= Number(table.critical_threshold);
   const required = Number(table.confirmation_seconds);
+  const rule = JSON.stringify([
+    table.sensor_node_id, Number(table.critical_threshold), required,
+    Number(table.calibration_gain), Number(table.calibration_offset_db), table.status === "PAUSED"
+  ]);
   let streak = previous;
+
+  if (streak.monitoring_since && !streak.active_incident_id && streak.monitoring_rule !== rule) {
+    await sensorStatusModel.endStreak(table.id);
+    return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock, rule);
+  }
 
   // Reading gap: the node was silent too long during a streak.
   if (streak.monitoring_since && (!streak.last_seen || secondsBetween(now, streak.last_seen) > MAX_READING_GAP_SECONDS)) {
-    await finishStreak(table, now, { decided: Boolean(streak.active_incident_id) });
-    streak = { ...streak, monitoring_since: null, active_incident_id: null, led_critical: false };
+    streak = await finishStreak(table, now, { cooldown: Boolean(streak.active_incident_id) });
+    if (!streak) return false;
   }
 
   if (streak.monitoring_since) {
@@ -154,12 +165,13 @@ async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) 
       if (!over) {
         if (loud) {
           await sensorStatusModel.continueStreak(table.id, iso(now), dbLevel);
-          // Still waiting for a sound label: keep asking for clips.
-          if (streak.label_incident_id) await maybeRequestAudio(table, now, audioClock);
+          if (streak.label_incident_id && (streak.streak_labels?.length ?? 0) < CLIPS_PER_STREAK) {
+            await maybeRequestAudio(table, now, audioClock);
+          }
         }
         return Boolean(streak.led_critical);
       }
-      await finishStreak(table, now, { decided: true });
+      await finishStreak(table, now);
       return false;
     }
 
@@ -169,29 +181,28 @@ async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) 
       // reading times.
       if (secondsBetween(streak.last_loud_at, streak.monitoring_since) >= required) {
         await decide(table, streak, now, { live: false });
-        await finishStreak(table, now, { decided: true });
         return false;
       }
       await sensorStatusModel.endStreak(table.id);
-      return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock);
+      return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock, rule);
     }
 
     // Live streak, not recorded yet.
     if (loud) {
       streak = await sensorStatusModel.continueStreak(table.id, iso(now), dbLevel);
-      await maybeRequestAudio(table, now, audioClock);
+      if ((streak.streak_labels?.length ?? 0) < CLIPS_PER_STREAK) await maybeRequestAudio(table, now, audioClock);
     }
-    if (secondsBetween(now, streak.monitoring_since) < required) return false;
+    if (!loud || secondsBetween(now, streak.monitoring_since) < required) return false;
     return decide(table, streak, now, { live: true });
   }
 
-  return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock);
+  return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock, rule);
 }
 
-async function startStreakIfAllowed(table, status, dbLevel, now, loud, audioClock) {
+async function startStreakIfAllowed(table, status, dbLevel, now, loud, audioClock, rule) {
   if (!loud) return false;
   if (status.cooldown_until && new Date(status.cooldown_until) > now) return false;
-  await sensorStatusModel.startStreak(table.id, iso(now), dbLevel);
+  await sensorStatusModel.startStreak(table.id, iso(now), dbLevel, rule);
   // The table just reached the critical level: ask for a clip (same rules
   // as every other request, so a streak that keeps restarting can't flood
   // the node with requests).
@@ -201,11 +212,10 @@ async function startStreakIfAllowed(table, status, dbLevel, now, loud, audioCloc
 
 const lateLabelDeadline = now => iso(new Date(now).getTime() + LATE_LABEL_SECONDS * 1000);
 
-// Clears the streak; a recorded one also starts the cooldown. An incident
-// still waiting for a label keeps waiting for LATE_LABEL_SECONDS more.
-async function finishStreak(table, now, { decided }) {
-  const cooldownUntil = decided ? iso(new Date(now).getTime() + env.violationCooldownSeconds * 1000) : null;
-  await sensorStatusModel.endStreak(table.id, { cooldownUntil, labelUntil: lateLabelDeadline(now) });
+// Clears the streak and sets the deadline for any audio still in flight.
+async function finishStreak(table, now, { cooldown = false, client } = {}) {
+  const cooldownUntil = cooldown ? iso(new Date(now).getTime() + env.violationCooldownSeconds * 1000) : null;
+  return sensorStatusModel.endStreak(table.id, { cooldownUntil, labelUntil: lateLabelDeadline(now) }, client);
 }
 
 /**
@@ -220,6 +230,7 @@ async function finishStreak(table, now, { decided }) {
  * Returns true if a request was sent.
  */
 async function maybeRequestAudio(table, now, audioClock) {
+  if (!env.mlServiceUrl || table.status === "PAUSED") return false;
   const state = audioStateFor(table.id);
   if (!state.lastCriticalAt || secondsBetween(audioClock(), state.lastCriticalAt) > env.audioFreshReadingSeconds) return false;
   if (state.lastRequestAt && secondsBetween(now, state.lastRequestAt) < env.audioRequestCooldownSeconds) return false;
@@ -229,11 +240,16 @@ async function maybeRequestAudio(table, now, audioClock) {
     if (state.clipArrived && waited < env.audioPendingTimeoutSeconds) return false; // clip still being classified
   }
 
+  try {
+    await sensorStatusModel.markAudioRequested(table.id, iso(now));
+    requestAudioClip(table.sensor_node_id);
+  } catch (error) {
+    console.warn(`[telemetry] Audio request failed for ${table.sensor_node_id}: ${error.message}`);
+    return false;
+  }
   state.lastRequestAt = now;
   state.pendingSince = now;
   state.clipArrived = false;
-  requestAudioClip(table.sensor_node_id);
-  await sensorStatusModel.markAudioRequested(table.id, iso(now));
   return true;
 }
 
@@ -252,72 +268,64 @@ function finishAudioRequest(tableId) {
  * incident lights the critical bulb. Returns the new led_critical.
  */
 async function decide(table, streak, now, { live }) {
-  let verdict = decideVerdict(streak.streak_labels || []);
-  if (table.status === "PAUSED") verdict = { ...verdict, verdict: "IGNORED", status: "IGNORED", filter_reason: "table_paused" };
-  // Neighbour crosstalk check ("neighbor_louder") is not done: the tables
-  // table has no position/adjacency data. See CHANGES.md.
-
-  const confirmed = verdict.status === "CONFIRMED";
+  const confirmed = table.status !== "PAUSED";
+  const label = confirmed ? describeViolationSound(streak.streak_labels || []) : null;
   const ledCritical = live && confirmed;
   const peak = Number(streak.peak_db);
   const end = live ? now : streak.last_loud_at;
 
-  const incident = await createIncident(
+  const startedAt = iso(streak.monitoring_since);
+  const { incident, inserted } = await createAutomaticIncident(
     {
       table_id: table.id,
-      category: verdict.category,
+      ...label,
       db_level: peak,
       peak_db: peak,
-      confidence: verdict.confidence,
-      top_class: verdict.top_class,
-      filter_reason: verdict.filter_reason,
+      filter_reason: confirmed ? null : "table_paused",
       duration_seconds: Math.max(0, Math.round(secondsBetween(end, streak.monitoring_since))),
       bulb_triggered: ledCritical,
-      status: verdict.status,
-      occurred_at: iso(streak.monitoring_since)
+      status: confirmed ? "CONFIRMED" : "IGNORED",
+      occurred_at: startedAt
     },
-    { occupantAt: iso(streak.monitoring_since) }
+    {
+      startedAt,
+      async recordDecision(row, client) {
+        if (live && !await sensorStatusModel.markStreakDecided(table.id, row.id, ledCritical, startedAt, client)) {
+          throw new Error("The sensor streak changed before its incident could be recorded.");
+        }
+        if (confirmed) {
+          await sensorStatusModel.setLabelPending(table.id, row.id, live ? null : lateLabelDeadline(now), client);
+        }
+        if (!live) await finishStreak(table, now, { client });
+      }
+    }
   );
 
-  if (live) await sensorStatusModel.markStreakDecided(table.id, incident.id, ledCritical);
-  // No usable label yet: keep listening for one (while loud, then 15 s more).
-  if (verdict.status === "UNVERIFIED") await sensorStatusModel.setLabelPending(table.id, incident.id, live ? null : lateLabelDeadline(now));
-  broadcastIncidentCreated(incident);
-  return ledCritical;
+  if (inserted) {
+    broadcastIncidentCreated(incident);
+    return ledCritical;
+  }
+  // A previous attempt may have committed before the connection was lost.
+  // Reuse that decision and refresh listeners by the existing incident ID.
+  broadcastIncidentUpdated(incident);
+  if (!live) return false;
+  const persisted = await sensorStatusModel.findByTableId(table.id);
+  return persisted?.active_incident_id === incident.id && Boolean(persisted.led_critical);
 }
 
-/**
- * A label arrived for an UNVERIFIED incident (`status` = the sensor_status
- * row after the label was appended). With a usable label the incident
- * becomes CONFIRMED (strike; bulb only if the noise is still going) or
- * IGNORED (not a violation). Still no usable label: it stays UNVERIFIED and
- * keeps waiting. CONFIRMED / IGNORED incidents are never changed here.
- */
-async function applyLateLabel(table, status, now) {
+async function applyLateLabel(status, now) {
   const incidentId = status?.label_incident_id;
   if (!incidentId) return;
   if (status.label_until && new Date(status.label_until) < now) return;
 
-  const verdict = decideVerdict(status.streak_labels || []);
-  if (verdict.status === "UNVERIFIED") return;
-
-  const incident = await resolveUnverifiedIncident(incidentId, verdict);
-  await sensorStatusModel.clearLabelPending(table.id, incidentId);
-  if (!incident) return; // an admin reviewed it in the meantime
-
-  if (incident.status === "CONFIRMED" && await sensorStatusModel.lightBulbIfStillLoud(table.id, incidentId)) {
-    await markBulbTriggered(incidentId);
-    incident.bulb_triggered = true;
-    const level = status.current_db != null ? Number(status.current_db) : null;
-    publishLedState(table.sensor_node_id, { ...computeLedCounts(level, table), critical: true });
-  }
-  broadcastIncidentUpdated(incident);
+  const incident = await updateAutomaticSoundLabel(incidentId, describeViolationSound(status.streak_labels || []));
+  if (incident) broadcastIncidentUpdated(incident);
 }
 
 /**
  * A device sent a WAV clip (after an audio-request). Forward it to the ML
  * service and store only the label; the audio itself is never saved.
- * During a streak (or while an UNVERIFIED incident waits for a late label)
+ * During a streak (or while an incident waits for a late label)
  * the label is appended to streak_labels atomically.
  *
  * Classification runs outside the node's queue (it can take seconds), but
@@ -339,7 +347,8 @@ export async function ingestAudioClip(nodeId, wavBuffer, { now: clock } = {}) {
   const now = clock ? new Date(clock) : new Date();
   const status = await sensorStatusModel.findByTableId(table.id);
   const asked = status?.last_audio_requested_at;
-  if (!asked || secondsBetween(now, asked) > AUDIO_ACCEPT_WINDOW_SECONDS) {
+  const clipAge = asked ? secondsBetween(now, asked) : Infinity;
+  if (clipAge < 0 || clipAge > AUDIO_ACCEPT_WINDOW_SECONDS) {
     console.warn(`[telemetry] Ignoring unrequested audio clip from ${nodeId}.`);
     return;
   }
@@ -351,9 +360,10 @@ export async function ingestAudioClip(nodeId, wavBuffer, { now: clock } = {}) {
     if (!result) return; // ML service asleep or down: everything else keeps working
 
     await runInNodeQueue(nodeId, async () => {
-      const updated = await sensorStatusModel.appendStreakLabel(table.id, { ...result, at: iso(now) });
-      await applyLateLabel(table, updated, now);
-      broadcastTableUpdate(await serializeTable(table));
+      const updated = await sensorStatusModel.appendStreakLabel(table.id, { ...result, at: iso(now) }, asked);
+      if (!updated) return;
+      await applyLateLabel(updated, now);
+      queueTableUpdate(table);
     });
   } finally {
     finishAudioRequest(table.id);
@@ -369,10 +379,21 @@ export async function ingestStatus(nodeId, { online }, { retained = false } = {}
   const table = await tablesModel.findBySensorNodeId(nodeId);
   if (!table) return;
 
-  if (online) await sensorStatusModel.setOnline(table.id, true, { touchLastSeen: !retained });
-  else await sensorStatusModel.setOffline(table.id);
+  if (online) {
+    await sensorStatusModel.setOnline(table.id, true, { touchLastSeen: !retained });
+    publishNodeConfiguration(table, nodeId);
+  } else {
+    await sensorStatusModel.setOffline(table.id);
+  }
 
-  broadcastTableUpdate(await serializeTable(table));
+  queueTableUpdate(table);
+}
+
+export async function ingestConfigAck(nodeId, version) {
+  const table = await tablesModel.findBySensorNodeId(nodeId);
+  if (!table) return;
+  await sensorStatusModel.recordLedConfigAck(table.id, version);
+  queueTableUpdate(table);
 }
 
 // ---- Letting the database sleep (docs/DB_LOAD_PROPOSAL.md, P1) -----------
@@ -413,7 +434,7 @@ export async function sweepStaleSensors(staleSeconds) {
   const tableIds = await sensorStatusModel.markStaleOffline(staleSeconds);
   for (const tableId of tableIds) {
     const table = await tablesModel.findById(tableId);
-    if (table) broadcastTableUpdate(await serializeTable(table));
+    if (table) queueTableUpdate(table);
   }
   return tableIds;
 }

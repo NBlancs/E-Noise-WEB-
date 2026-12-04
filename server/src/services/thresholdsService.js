@@ -2,6 +2,7 @@ import * as tablesModel from "../models/tablesModel.js";
 import { TABLE_STATUSES } from "../data/constants.js";
 import { badRequest, notFound } from "../utils/errors.js";
 import * as check from "../utils/validate.js";
+import { publishNodeConfiguration } from "../mqtt/mqttClient.js";
 
 function serializeThreshold(t) {
   return {
@@ -41,5 +42,6 @@ export async function updateThreshold(tableId, body = {}) {
     calibration_offset_db: table.calibration_offset_db,
     calibration_gain: table.calibration_gain
   });
+  if (table.led_config_version !== updated.led_config_version) publishNodeConfiguration(updated);
   return serializeThreshold(updated);
 }

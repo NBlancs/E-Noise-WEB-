@@ -4,19 +4,19 @@ This guide is for the current firmware in `firmware/enoise_node/enoise_node.ino`
 
 ## One node in six lines
 
-1. A NodeMCU-32S style ESP32 reads a MAX9814 microphone on GPIO34.
+1. A NodeMCU-32S style ESP32 reads a MAX4466 microphone on GPIO34.
 2. Eleven GPIOs drive five green, three yellow, two red, and one blinking critical LED through individual resistors.
 3. The node estimates a sound level about once a second and sends telemetry over Wi-Fi and MQTT.
-4. The backend sends the LED state on each accepted telemetry reading (QoS 1, not retained, with a send time `ts`; firmware 1.2.0 ignores a command older than 15 s).
+4. The ESP32 renders the ordinary LED bar locally. The backend sends critical authorization and heartbeats over MQTT.
 5. After its critical confirmation logic, the backend commands the critical LED state; firmware supplies the blink.
-6. A requested one-second audio clip is published as WAV from RAM and discarded; the firmware does not store it persistently.
+6. Firmware 1.7.0 streams a requested two-second WAV on the authenticated MQTT connection and discards the clip. The monitoring loop keeps sampling the same MAX4466. See [YAMNet capture verification](YAMNET_CAPTURE.md).
 
 ## Bill of materials
 
 | Part | Per node | Seven nodes, with about 10% LED/resistor spares | Have for node 1 | Buy for nodes 2–7 |
 |---|---:|---:|---|---|
 | NodeMCU-32S style 38-pin ESP-32S V1.1 (USB-C) | 1 | 7 | 1 owned | 6 |
-| MAX9814 module, soldered pins | 1 | 7 | 1 owned | 6 |
+| MAX4466 breakout with gain trimmer | 1 | 7 if the rollout proceeds | Verify module on hand | Confirm before buying |
 | Green LEDs | 5 | 39 (35 + 4 spares) | 5 owned | 34 |
 | Yellow LEDs | 3 | 23 (21 + 2 spares) | 3 owned | 20 |
 | Red LEDs for ordinary red row | 2 | 15 (14 + 1 spare) | 2 owned | 13 |
@@ -39,7 +39,7 @@ The pin positions below agree with the published Ai-Thinker NodeMCU-32S 38-pin p
 
 | Printed label | GPIO | Side, top-view position | Breadboard column | Component | Direction | Note |
 |---|---:|---|---|---|---|---|
-| P34 | 34 | Left, 5 | N0+4 | MAX9814 OUT | Input | ADC1, input-only |
+| P34 | 34 | Left, 5 | N0+4 | MAX4466 OUT | Input | ADC1, input-only |
 | P4 | 4 | Right, 13 | N0+12 | Green 1 | Output | LED branch |
 | P5 | 5 | Right, 10 | N0+9 | Green 2 | Output | Strapping pin; boot flicker/boot interaction **unverified: confirm on the bench** |
 | P18 | 18 | Right, 9 | N0+8 | Green 3 | Output | LED branch |
@@ -51,8 +51,8 @@ The pin positions below agree with the published Ai-Thinker NodeMCU-32S 38-pin p
 | P25 | 25 | Left, 9 | N0+8 | Red 1 | Output | LED branch |
 | P26 | 26 | Left, 10 | N0+9 | Red 2 | Output | LED branch |
 | P27 | 27 | Left, 11 | N0+10 | Critical red | Output | Firmware blinks when commanded |
-| 3V3 | — | Left, 1 | N0 | MAX9814 VDD | Power out | Never use 5V for the module |
-| GND | — | Left, 14 | N0+13 | Left blue rail / MAX9814 GND | Ground | Connect this rail to ESP32 GND |
+| 3V3 | — | Left, 1 | N0 | MAX4466 VCC | Power out | Never use 5V for the module |
+| GND | — | Left, 14 | N0+13 | Left blue rail / MAX4466 GND | Ground | Connect this rail to ESP32 GND |
 | GND | — | Right, 1 or 7 | N0 or N0+6 | Right blue rail | Ground | Connect separately to ESP32 GND |
 
 Firmware constants are MIC 34; green `{4,5,18,19,21}`; yellow `{22,23,32}`; red `{25,26}`; critical 27; LEDs off after 30 s without an MQTT connection, and after 30 s without an LED command (`LED_FAILSAFE_MS`, `MQTT_LOST_LEDS_OFF_MS` in `enoise_node.ino`).
@@ -103,7 +103,7 @@ LEFT:  1 3V3 | 5 P34=MIC OUT | 7 P32=Y3 | 9 P25=R1 | 10 P26=R2
        11 P27=CRITICAL | 14 GND
 RIGHT: 2 P23=Y2 | 3 P22=Y1 | 6 P21=G5 | 8 P19=G4 | 9 P18=G3
        10 P5=G2 (strap) | 13 P4=G1
-Mic: VDD->3V3, OUT->P34, GND->GND; GAIN and A/R floating.
+MAX4466: VCC → 3V3, OUT → P34, GND → common ground.
 Every LED: GPIO -> individual 220 ohm resistor -> anode; cathode -> GND.
 My pin-1 breadboard column N0 = ______. Write N0 here and above.
 Column of pin n = N0 + n - 1. The same numbered columns align across b/i.
@@ -115,19 +115,15 @@ Write the breadboard column occupied by the board's left position-1 pin in the b
 
 Do not connect to `SD0`, `SD1`, `SD2`, `SD3`, `CMD`, or `CLK`: these are connected to module flash. Do not connect anything to `5V`, `TX`, `RX`, or `EN` in this build. GPIO0, GPIO2, GPIO12, and GPIO15 are boot strapping pins and stay unused. GPIO34, GPIO35, GPIO36, and GPIO39 are input-only; GPIO34 is used only for the microphone. GPIO5 is also a strapping pin and drives a green LED here: do not attach anything that forces its level at reset. A brief LED flicker during boot is possible; exact behavior is **unverified: confirm on the bench**. GPIO34 is on ADC1, avoiding the ESP32 ADC2/Wi-Fi limitation.
 
-## MAX9814 wiring and settings
+## MAX4466 wiring and settings
 
-Read the tiny labels on your module itself; do not wire by position alone. The module labels are reported as `VDD`, `GND`, `OUT`, `GAIN`, and `A/R`; the usual pin order varies across breakout boards, so confirm against your board. This orientation and pin order are **unverified: confirm on the bench**.
-
-| Module pin | Connect / setting |
+| Breakout label | ESP32 connection |
 |---|---|
-| VDD | ESP32 3V3 only, never 5V |
-| GND | ESP32 common GND / blue rail |
-| OUT | P34 / GPIO34 |
-| GAIN | Leave floating: reported 60 dB setting |
-| A/R | Leave floating unless module documentation for this exact board says otherwise; the reported default is 1:4000 |
+| VCC (sometimes labeled VDD) | 3V3 |
+| GND | Common ground |
+| OUT | GPIO34 / P34 (ADC1 channel 6, input-only) |
 
-The reported gain options are floating=60 dB, GAIN to GND=50 dB, and GAIN to VDD=40 dB. With AGC switched off (TH to MICBIAS, see Calibration), use GAIN to VDD (40 dB) so 80-90 dB talking does not clip, and calibrate after any gain change. Lower gain usually makes both telemetry swings and audio samples smaller; AGC makes the difference non-constant, so changing gain can shift dB readings and affect audio classification. Exact breakout behavior is **unverified: confirm on the bench**.
+Verify the labels on your module. Power it from 3V3 to keep OUT within the ESP32 supply domain. The Adafruit-style breakout biases OUT near half the supply, about 1.65 V at nominal 3.3 V. Check the actual board and set the gain trimmer using the [bench procedure](CALIBRATION.md). Keep the marked position fixed. [Breakout guide](https://learn.adafruit.com/adafruit-microphone-amplifier-breakout)
 
 ## Power and resistor math
 
@@ -167,9 +163,9 @@ Each LED branch below has a dedicated set of columns. Its GPIO jumper lands at c
 | Yellow 1 | 22 | `j`, column N0+2 | 31 | 31 to 34 | 34 | 35 | Cathode col 35 to right blue rail |
 | Yellow 2 | 23 | `j`, column N0+1 | 37 | 37 to 40 | 40 | 41 | Cathode col 41 to right blue rail |
 
-Place each branch within its named half (left LEDs in `a–e`, right LEDs in `f–j`). The two halves have separate five-hole strips despite sharing column numbers. For every row of the table, use a wire from the ESP32 outer hole to the listed landing column, a resistor from the landing column to the listed anode column, and an LED from anode to cathode column. Connect each cathode to its stated edge rail. The left half uses columns 1–24; the right half uses columns 1–41. Keep the MAX9814 in free left-half columns, leaving the listed LED strips clear.
+Place each branch within its named half (left LEDs in `a–e`, right LEDs in `f–j`). The two halves have separate five-hole strips despite sharing column numbers. For every row of the table, use a wire from the ESP32 outer hole to the listed landing column, a resistor from the landing column to the listed anode column, and an LED from anode to cathode column. Connect each cathode to its stated edge rail. The left half uses columns 1–24; the right half uses columns 1–41. Keep the MAX4466 in free left-half columns, leaving the listed LED strips clear.
 
-For the microphone, use the left-row access points: position 1 `3V3` to module VDD, position 5 `P34` to OUT, and position 14 `GND` to module GND/left blue rail. Leave GAIN and A/R floating. Connect one ESP32 GND to the left blue rail and another ESP32 GND to the right blue rail. MB-102 rails may be split midway; with power off, inspect them. To verify without a multimeter, use a known working LED branch and test its cathode return at each end of each rail. If a segment fails, bridge that rail's split with a jumper and retest. Do not move wires while powered.
+For the microphone, use the left-row access points: position 1 `3V3` to module VCC, position 5 `P34` to OUT, and position 14 `GND` to module GND/left blue rail. Keep the trimmer fixed after verifying headroom. Connect one ESP32 GND to the left blue rail and another ESP32 GND to the right blue rail. MB-102 rails may be split midway; with power off, inspect them. To verify without a multimeter, use a known working LED branch and test its cathode return at each end of each rail. If a segment fails, bridge that rail's split with a jumper and retest. Do not move wires while powered.
 
 ```text
 MB-102 top view: rows a–e are left half; rows f–j are right half.
@@ -189,7 +185,7 @@ GND:   ESP32 GND --------------------------------> right blue rail
 
 ESP32 spans center channel; its pin headers sit in b and i. Its pin columns
 are N0 through N0+18; GPIO jumper starts at the outer a/j access hole.
-Connect MAX9814 VDD from left position 1 (3V3), OUT from left position 5
+Connect MAX4466 VCC from left position 1 (3V3), OUT from left position 5
 (P34), and GND to the left blue rail. Use columns 28–32 for its five pins.
 ```
 
@@ -200,7 +196,7 @@ Expected minimum jumper count is 27 male-to-male leads: 11 GPIO escapes, 11 LED-
 1. Unplug USB. Seat the board across the channel with its rows in b and i and USB-C hanging off the far end as described. Check the top-view pin-1 orientation and record `N0`.
 2. Perform the outer-hole access test in `a` and `j`. Check that each jumper pin seats without force.
 3. Connect ESP32 GND to both blue rails, one ground wire to each. Check the printed `+`/`−` marks on both rails, then check rail continuity with the known-LED method if either rail is split.
-4. Place the MAX9814 in free columns with each pin in a separate strip. Read its silk labels; wire VDD/OUT/GND. Check GAIN and A/R remain floating.
+4. Place the MAX4466 in free columns with each pin in a separate strip. Read its silk labels; wire VCC/OUT/GND. Leave the gain trimmer at its recorded position.
 5. Add LEDs one color group at a time in columns 1–43. Each GPIO jumper reaches its own resistor/LED branch; every cathode returns to the blue rail. Count 5 green, 3 yellow, 2 red, and 1 critical red.
 6. Check GPIO5 branch does not force a reset strap level. No added wire goes to GPIO0, GPIO2, GPIO12, or GPIO15.
 7. Inspect every connection against the pin table, check resistor bands, and look for adjacent-row shorts. Check 3V3 is not shorted to GND.
@@ -251,7 +247,7 @@ Pass: exactly the expected color row lights and the critical LED blinks. Fail: u
 
 ## Raw-mic diagnostic sketch
 
-Upload this standalone sketch for test (c) (wiring check only; calibration uses the normal firmware's `[level]` lines, see Calibration). Open Serial Monitor at 115200 baud. It reads GPIO34 in 50 ms windows and prints the minimum, maximum, and peak-to-peak ADC counts; reports are paced to about 250 ms apart.
+Use this standalone sketch for test (c). Open Serial Monitor at 115200 baud. It reads GPIO34 in 50 ms windows and prints the minimum, maximum, and peak-to-peak ADC counts about every 250 ms. The operating firmware provides separate mV diagnostics while Wi-Fi is enabled.
 
 ```cpp
 const int MIC_PIN = 34;
@@ -287,7 +283,7 @@ void loop() {
 }
 ```
 
-Use the minimum and maximum from a quiet interval and from a steady phone tone. The p-p value is `max - min`; convert it to volts as `p-p counts × 3.3 / 4095`. This conversion is the guide's stated estimate; actual ADC scaling on your board is **unverified: confirm on the bench**.
+Compare the minimum and maximum from a quiet interval and a loud test sound. Repeated end codes or flattened peaks indicate limiting. Use the operating firmware's mV diagnostics and a scope for voltage headroom. The ADC conversion depends on attenuation and the chip.
 
 ## Software setup and flashing
 
@@ -319,40 +315,22 @@ Perform tests in order. Serial output wording can vary slightly with current fir
 |---|---|---|
 | a | Boot at 115200 baud | Serial boot messages appear and sketch proceeds; no repeated reset/brownout. Exact startup behavior **unverified: confirm on the bench**. |
 | b | Upload standalone LED sketch | Five green, then three yellow, then two red light in sequence; critical red blinks. |
-| c | Run the raw-mic diagnostic sketch below; note min/max/p-p in quiet, then repeat during a clap or phone tone near the mic | The sketch prints `min`, `max`, and `pp` counts at 115200 baud. The tone/clap should produce a larger p-p reading; exact values are **unverified: confirm on the bench**. |
+| c | Check the ADC counts and scope trace | Follow the [bench procedure](CALIBRATION.md) to check voltage range, gain and clipping. |
 | d | Wi-Fi | Serial reports Wi-Fi connected / IP. Check SSID/password and 2.4 GHz access if it fails. |
 | e | MQTT and status | Serial reports MQTT connected; broker shows retained `enoise/NODE-001/status` with `{"online":true}`. |
 | f | Telemetry | HiveMQ web client sees `enoise/NODE-001/telemetry`; dashboard table updates with matching Sensor Node ID. |
-| g | Physical backend-driven LED change | Use real sound at the real node: play a tone from a phone near the mic and adjust volume so telemetry crosses warning/critical thresholds. Do not run the simulator with this node's ID while the real node publishes; competing telemetry streams can make LEDs flicker. |
-| h | Physical critical confirmation | Keep the real sound at/above the table's critical threshold through the backend's 10-second confirmation; confirm the critical bulb is commanded and blinks. Do not use simulator telemetry for this physical test. |
-| i | Audio | On request, look for `[audio] capture took N us (target 1000000)`; about 1,000,000 is the target, above about 1,050,000 suggests analogRead is too slow for 16 kHz. Check heap before/after capture and `Published 32044 bytes`. Broker and backend acceptance are **unverified: confirm on the bench**. |
+| g | Physical local LED change | Vary the level of a repeatable sound, observe the ordinary LEDs, and compare with the dashboard after configuration acknowledgment. Use a dedicated node ID for simulated readings. |
+| h | Physical critical confirmation | Sustain noise above critical through the 10-second confirmation. Check that the bulb blinks for a live Violation and remains off for Unverified and Not a violation. |
+| i | Audio | Check the capture duration, measured PCM rate, frame loss and `[audio] upload_ok=1` on firmware 1.6.0. Match the timing report to the classifier input diagnostics. Physical verification is pending. |
 | j | Unplug / Last Will | With node powered and connected, remove power without a graceful disconnect; backend/dashboard should mark it offline through the will. |
-| k | 30-second LED rules (firmware 1.2.0) | (1) Keep the node powered; switch the Wi-Fi router or hotspot off. The LEDs go dark about 30 s later (no MQTT connection). Switch it back on: the LEDs stay dark until the next reading's fresh command (about 1 s after reconnecting), never an old state. (2) Keep the node online; stop the backend so it sends no LED commands: the LEDs go dark after about 30 s. The backend publishes the LED state on every accepted telemetry reading (`publishLedState` in `server/src/mqtt/mqttClient.js`, not retained). **Untested on real hardware.** |
-| l | Watchdog (firmware 1.2.0) | Serial shows no `task_wdt` reset during normal use, including Wi-Fi loss and audio capture. A reset would print `Task watchdog got triggered` and the node restarts by itself. **Untested on real hardware.** |
+| k | LED failsafes | Disconnect Wi-Fi. The critical bulb stops on detected loss, and the ordinary bar blanks by the disconnect or heartbeat timeout, whichever comes first. Restore Wi-Fi and wait for a fresh command. Repeat with backend silence and verify the heartbeat timeout. |
+| l | Watchdog | Check Serial for unexpected resets during nominal use, Wi-Fi loss, and audio capture. |
 
-For dashboard-only simulation, use the virtual node in `tools/simulator/` (see its README), e.g. `node virtual-node.js --node SIM-ONLY --scenario talking`. It publishes exactly what the firmware publishes (`{"db_level":...}` once a second, retained status with a Last Will, WAV clips on request). Use an ID/table reserved for simulation and with no real device publishing, or power off the real node first: two publishers with the same node ID would mix their readings.
+For a dashboard rehearsal, use `node virtual-node.js --node SIM-ONLY --scenario talking` from `tools/simulator/` with the local broker and a reserved test table. The simulator publishes virtual dB (est.), retained status with a Last Will, and fixture WAVs. The current local-bar MQTT path has its own integration test. [Phase 8 integration results](PHASE_8_INTEGRATION.md)
 
-## Calibration
+## Sound-level adjustment
 
-**Follow [docs/CALIBRATION.md](CALIBRATION.md).** In short:
-
-- **Firmware 1.1.0 first.** Its 150 Hz high-pass filter changes the readings,
-  so calibrate only after flashing it.
-- **Switch the MAX9814's AGC off.** The firmware can't. Per the datasheet,
-  connect **TH to MICBIAS**. If your breakout doesn't expose TH, use a
-  microphone without AGC (MAX4466, or an INMP441 over I2S). With AGC off, set
-  **GAIN to VDD (40 dB)** so loud talking doesn't clip, and confirm on the bench
-  that a sound 10 dB louder reads about 10 dB higher.
-- **Calibration mode:** type `cal` + Enter in the Serial Monitor (115200 baud).
-  The node prints `[cal] node=... fw=1.1.0 raw_db=... rms_mv=...` once per second
-  and publishes no telemetry.
-- **Per-node correction:** compare with a reference meter at 50 / 65 / 80 dB(A)
-  (1 kHz tone), compute the offset (or gain + offset) with
-  `tools/calibration/compute-offset.js`, and enter it in Table Configuration.
-  `CAL_TABLE` in the firmware stays the shared base curve (placeholder rows); the
-  dashboard correction is applied on top.
-
-Phone app accuracy and your module's response are **unverified: confirm on the bench**.
+Use the [MAX4466 bench procedure](CALIBRATION.md) to check headroom, set a fixed gain, and test the ordinary LEDs and incident timing. Table Configuration provides the software gain and offset. Confirm the active revision before comparing readings or LED states. [LED configuration](LED_CONFIGURATION.md)
 
 ## Mounting and placement
 
@@ -366,7 +344,7 @@ Place the mic opening toward the study area at a consistent height and distance;
 | MQTT `rc=-2` | Network/TLS/host/port connection failure | Verify Wi-Fi, HiveMQ host, port 8883, internet, and broker availability. |
 | MQTT `rc=5` | Broker authorization rejected | Check username/password and topic ACLs. |
 | Flat or always-maximum dB | Wrong mic pin, no common ground, clipping, gain mismatch, ADC wiring issue | Verify module labels and P34; run raw ADC test; remove shorts. |
-| LEDs all off after 30 s while node is online | No valid LED command received during failsafe interval | Check backend MQTT connection, telemetry ingestion, node/table ID, and ACL; backend LED state is telemetry-driven. |
+| LEDs all off after 30 s while node is online | No fresh critical heartbeat during the failsafe interval | Check the backend MQTT connection, telemetry ingestion, node/table ID, and topic permissions. |
 | Upload errors | Charge-only cable, wrong COM port, driver, boot mode | Use data cable; identify CP2102/CH340 in chip marking or Device Manager, install matching driver, hold BOOT at connect. |
 | Brownouts | Weak adapter/cable, short, or load issue | Unplug, inspect rails and LED series wiring, use a stable 5 V 1 A adapter/cable. |
 | Audio publish failure | Network interruption or broker packet-size limit | Check `[audio]` failure logs and broker limit/ACL. HiveMQ plan limit is **unverified: confirm in broker console**. |
@@ -380,7 +358,7 @@ Place the mic opening toward the study area at a consistent height and distance;
 - [ ] Outer-hole test in a and j done; use Layout B if blocked.
 - [ ] Pin card printed and `N0` recorded in this guide.
 - [ ] Every pin label and position checked against the reported map.
-- [ ] MAX9814 VDD=3V3, OUT=P34, GND=common ground; GAIN/A/R float.
+- [ ] MAX4466 VCC=3V3, OUT=P34, GND=common ground and gain trimmer fixed.
 - [ ] All 11 LEDs have individual 220 ohm resistors and correct polarity.
 - [ ] Printed `+`/`−` markings checked on both blue rails; each blue rail has its own ESP32 GND wire; rail sections checked; 3V3 and GND are not shorted.
 - [ ] Nothing is connected to 5V, TX, RX, EN, flash pins, or unused strap pins.
@@ -389,16 +367,16 @@ Place the mic opening toward the study area at a consistent height and distance;
 
 ## Build one node first
 
-Build NODE-001 first. Complete the unpowered inspection, outer-hole access test, temporary LED test, and raw mic test. Then flash the project firmware and verify Wi-Fi, MQTT/status, telemetry, dashboard update, backend LED response, critical confirmation/blink, audio request/publish, unplug/Last Will, and the 30-second failsafe. Record `N0`, ADC observations, serial logs, and any bench findings. Build the other six only after the first node's wiring and backend integration have been observed.
+Verify the first MAX4466 on an isolated test node. Complete the unpowered inspection, LED wiring test, and ADC headroom check. Flash firmware 1.6.0 after the USB serial port appears. Verify Wi-Fi and TLS reconnect, configuration acknowledgment and NVS recovery, LED transitions, backend critical authorization, and offline failsafes. Record the trimmer setting, ADC observations, and Serial logs. The Phase 8 workstation listed only Bluetooth COM5 and COM6. [Bench worksheet](PHASE_7_MAX4466.md)
 
 ## Sources and bench-only limits
 
 - [Ai-Thinker NodeMCU-32S product specification and pin definitions](https://docs.ai-thinker.com/_media/esp32/docs/nodemcu-32s_product_specification.pdf)
 - [Espressif ESP32 GPIO guidance](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/peripherals/gpio.html) and [hardware design guidelines](https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32/schematic-checklist.html)
 - [Espressif ESP32 datasheet](https://documentation.espressif.com/esp32_datasheet_en.html)
-- [Analog Devices MAX9814 datasheet](https://cdn-shop.adafruit.com/datasheets/MAX9814.pdf) and [Adafruit MAX9814 breakout guide](https://learn.adafruit.com/adafruit-agc-electret-microphone-amplifier-max9814)
+- [Analog Devices MAX4466 datasheet](https://www.analog.com/en/products/max4466.html) and [Adafruit MAX4466 breakout guide](https://learn.adafruit.com/adafruit-microphone-amplifier-breakout)
 - [Arduino IDE downloads](https://www.arduino.cc/en/software) and [IDE 2 documentation](https://docs.arduino.cc/software/ide/)
 - [Silicon Labs CP210x VCP drivers](https://www.silabs.com/software-and-tools/usb-to-uart-bridge-vcp-drivers)
 - [WCH CH340/CH341 driver](https://www.wch-ic.com/downloads/CH341SER_EXE.html)
 
-The exact board USB-C orientation, underside pin labels, board seating, outer-hole clearance, breadboard rail splits, module pin order/onboard parts, LED polarity/forward voltage, USB bridge chip, USB cable and adapter, ADC/audio timing, Wi-Fi/MQTT behavior, HiveMQ packet limit, and calibrated sound readings are **unverified: confirm on the bench**. Firmware compilation does not establish hardware behavior.
+Board orientation, pin order, LED wiring, MAX4466 voltage headroom, actual sampling cadence, and Wi-Fi/MQTT recovery remain physical bench checks.

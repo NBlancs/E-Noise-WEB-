@@ -1,5 +1,22 @@
 # Changes: defense fixes (branch `defense-fixes`, 2026-12-01)
 
+Phase 6 retired the raw-clip debug option described below. Classification
+diagnostics now contain only model classes, scores, categories, and outcomes.
+
+**Audio requests (after hardware testing).** A node could be kept recording
+clips non-stop: every new loud streak forced a request, and the capture itself
+caused reading gaps that restarted the streak. Now a table is asked for a clip
+at most once every 10 s (`AUDIO_REQUEST_COOLDOWN_SECONDS`), only right after a
+critical reading at most 3 s old (`AUDIO_FRESH_READING_SECONDS`), and not while
+the previous clip is on its way (until the 10 s accept window closes) or being
+classified (until its result is in, at most 25 s after the request,
+`AUDIO_PENDING_TIMEOUT_SECONDS`). State is in memory (no migration). A clip's
+label is now stored in the node's queue (`services/nodeQueue.js`), so it can't
+slip in between the engine reading the labels and the incident starting to
+wait for one. ML service: optional `DEBUG_SAVE_CLIPS=1` (off by default)
+saves received clips to `ml-service/debug_clips/` and logs the top 5 YAMNet
+classes and the clip level; for local debugging only.
+
 Supersedes parts of the violation gating below. In short:
 
 - **Incident rule.** An incident is recorded from the critical threshold and
@@ -82,7 +99,7 @@ Fixed values in code:
 
 | Value | Where |
 |---|---|
-| Dip tolerance 2 s, reading-gap discard 5 s, audio re-request every 5 s, audio accepted within 10 s of a request | `server/src/services/telemetryService.js` |
+| Dip tolerance 2 s, reading-gap discard 5 s, audio re-request at most every 10 s (was 5 s), audio accepted within 10 s of a request | `server/src/services/telemetryService.js` |
 | Label wait 8 s after the sustained time, only while the ML service answers | `server/src/utils/violationRules.js` |
 | ML health ping every 30 s | `server/src/server.js` |
 | 24 h stats cache 60 s | `server/src/services/tablesService.js` |

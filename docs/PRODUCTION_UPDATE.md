@@ -1,5 +1,9 @@
 # Putting the defense fixes live (branch `defense-fixes`)
 
+This runbook records the December 1, 2026 release. For the current MAX4466
+defense build, use the [deployment checklist](../DEPLOY_CHECKLIST.md#e-updating-production-after-deploy-prep-is-ready)
+and [hardware guide](HARDWARE_GUIDE.md).
+
 For: the team member who updates Neon, Render, Vercel and the nodes.
 
 **Never paste a connection string, password or API key into chat, a commit or

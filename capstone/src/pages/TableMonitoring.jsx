@@ -121,7 +121,7 @@ function TableDetail({ id }) {
             <div className="mini-stat"><div className="mini-label">24h peak</div><div className="mini-value">{formatDb(table.peak_db)}</div><div className="mini-unit">{DB_UNIT}</div></div>
           </div>
           <div className="muted-small">
-            Thresholds: warning {table.warning_threshold} {DB_UNIT}, critical {table.critical_threshold} {DB_UNIT}; an incident is recorded after {table.confirmation_seconds}s at or above critical.
+            Thresholds: warning {table.warning_threshold} {DB_UNIT}, critical {table.critical_threshold} {DB_UNIT}. Sustained critical readings trigger a violation after {table.confirmation_seconds}s on active tables.
             Last seen {table.sensor_status?.last_seen ? formatDateTime(table.sensor_status.last_seen) : "never"}.
             {table.sensor_status?.raw_db != null && (table.calibration_offset_db !== 0 || table.calibration_gain !== 1) && (
               <> Node sent {formatDb(table.sensor_status.raw_db)} {DB_UNIT} before the offset (x{table.calibration_gain} {table.calibration_offset_db >= 0 ? "+" : ""}{table.calibration_offset_db} dB).</>

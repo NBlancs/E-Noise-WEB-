@@ -53,11 +53,11 @@ class ClassMap(unittest.TestCase):
     def test_bucket_counts(self):
         counts = {category: BUCKETS.count(category) for category in CATEGORIES}
         self.assertEqual(counts, {
-            "Loud Conversation": 23,
-            "Mobile Phone Noise": 6,
+            "Loud Conversation": 20,
+            "Mobile Phone Noise": 5,
             "Music": 142,
             "Impact Noise": 34,
-            "Ambient Baseline": 316,
+            "Ambient Baseline": 320,
         })
         self.assertEqual(sum(counts.values()), 521)
 
@@ -91,19 +91,19 @@ class ClassMap(unittest.TestCase):
 class LoudConversation(unittest.TestCase):
     def test_speech_shouting_and_laughter_variants(self):
         for name in ["Speech", "Conversation", "Shout", "Yell", "Bellow", "Whoop", "Screaming", "Laughter", "Giggle",
-                     "Snicker", "Belly laugh", "Chuckle, chortle", "Cheering", "Chatter", "Crowd",
-                     "Hubbub, speech noise, speech babble", "Children shouting", "Children playing"]:
+                     "Snicker", "Belly laugh", "Chuckle, chortle", "Chatter",
+                     "Hubbub, speech noise, speech babble", "Children shouting"]:
             self.assertEqual(BY_NAME[name], "Loud Conversation", name)
 
-    def test_crying_and_quiet_vocal_sounds_are_not_violations(self):
+    def test_vocal_and_crowd_sounds_without_speech_evidence_map_to_ambient(self):
         for name in ["Crying, sobbing", "Baby cry, infant cry", "Whimper", "Wail, moan", "Whispering", "Sigh",
-                     "Cough", "Sneeze", "Throat clearing", "Humming", "Whistling"]:
-            self.assertNotIn(BY_NAME[name], VIOLATION, name)
+                     "Cough", "Sneeze", "Throat clearing", "Humming", "Whistling", "Children playing", "Crowd", "Cheering"]:
+            self.assertEqual(BY_NAME[name], "Ambient Baseline", name)
 
 
 class MobilePhone(unittest.TestCase):
     def test_phone_sounds(self):
-        for name in ["Telephone", "Telephone bell ringing", "Ringtone", "Telephone dialing, DTMF", "Dial tone", "Busy signal"]:
+        for name in ["Telephone bell ringing", "Ringtone", "Telephone dialing, DTMF", "Dial tone", "Busy signal"]:
             self.assertEqual(BY_NAME[name], "Mobile Phone Noise", name)
 
     def test_lookalikes_are_not_phone(self):

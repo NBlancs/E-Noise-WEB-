@@ -44,7 +44,6 @@ export default function LiveOverview() {
       else if (msg.type === "incident:created" && new Date(msg.incident.occurred_at) >= new Date(todayRange.from)) {
         incidentsQuery.setData(prev => prependIncident(prev, msg.incident));
       } else if (msg.type === "incident:updated" && new Date(msg.incident.occurred_at) >= new Date(todayRange.from)) {
-        // A late sound label decided an Unverified incident.
         incidentsQuery.setData(prev => upsertIncident(prev, msg.incident));
       }
       setLastUpdated(new Date());

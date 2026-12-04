@@ -4,3 +4,4 @@ __pycache__
 *.pyc
 finetune_stub.py
 .env
+debug_clips

@@ -72,9 +72,7 @@ function readNumber(name, fallback, { min, max, integer = false }) {
   return value;
 }
 
-// A label is only usable at or above this confidence (0-1); below it, it
-// counts as no label (UNVERIFIED). It never decides whether an incident is
-// recorded, only whether it can earn a strike.
+// Minimum score (0-1) for the classifier to describe a level violation.
 const minConfidence = readNumber("MIN_CONFIDENCE", 0.5, { min: 0, max: 1 });
 // PHONE_CONFIRMATION_SECONDS (a 4 s shortcut for phone rings) was removed:
 // every incident needs the table's full confirmation_seconds.
@@ -84,7 +82,7 @@ if (process.env.PHONE_CONFIRMATION_SECONDS && nodeEnv !== "test") {
 // Strikes one occupant can get in any rolling 24 hours, so a long noisy
 // session can't produce a 3-strike ban within minutes.
 const maxStrikesPerDay = readNumber("MAX_STRIKES_PER_DAY", 1, { min: 1, max: 100, integer: true });
-// No new streak starts on a table for this long after one was decided.
+// Hold-off after a gap interrupts a confirmed streak with no verified quiet.
 const violationCooldownSeconds = readNumber("VIOLATION_COOLDOWN_SECONDS", 120, { min: 0, max: 86400, integer: true });
 
 // Audio clip requests (telemetryService.js). A table is asked for a clip at
@@ -110,8 +108,7 @@ try {
   process.exit(1);
 }
 
-// ML service. Unset in production = classification off (every incident
-// stays UNVERIFIED until an admin reviews it). Development defaults to a local service.
+// Optional ML service. Development defaults to a local service.
 const mlServiceUrlRaw = (process.env.ML_SERVICE_URL || "").trim();
 const mlApiKey = process.env.ML_API_KEY || "";
 if (isProduction && mlServiceUrlRaw && !mlApiKey) {
@@ -161,6 +158,7 @@ export const env = {
     protocol: process.env.MQTT_PROTOCOL || "mqtts"
   },
   sensorStaleSeconds,
+  latencyMetrics: process.env.ENOISE_LATENCY === "1",
   violationRetentionDays,
   noiseReadingsRetentionDays,
   mlServiceUrl,

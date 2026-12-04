@@ -449,24 +449,24 @@ async function sFalseViolations() {
   const c1 = await violationCount("c");
   record(
     "S5d",
-    "Sustained hammering (~82 dB, 15 s): loud but not a violation sound",
-    "Logged for review only (IGNORED), no strike, no critical indicator",
+    "Sustained hammering (~82 dB, 15 s)",
+    "Confirmed violation with Impact Noise metadata and the critical indicator",
     `${fmtInc(ic)} (top ${ic[0]?.top_class}); strikes ${b0}->${b1}; critical ${nc.stats.criticalSeen ? "ON" : "off"}`,
-    ic.length === 1 && ic[0].status === "IGNORED" && ic[0].filter_reason === "non_violation_category" && !ic[0].bulb_triggered && b1 === b0 && !nc.stats.criticalSeen
+    ic.length === 1 && ic[0].status === "CONFIRMED" && ic[0].category === "Impact Noise" && ic[0].bulb_triggered && b1 === Math.max(b0, 1) && nc.stats.criticalSeen
   );
   record(
     "S5e",
     "Sustained horns/traffic jam (~79 dB, 15 s)",
-    "IGNORED (street noise), no strike, no critical indicator",
+    "Confirmed violation with Ambient Baseline metadata and the critical indicator",
     `${fmtInc(ij)} (top ${ij[0]?.top_class}); strikes ${c0}->${c1}; critical ${nj.stats.criticalSeen ? "ON" : "off"}`,
-    ij.length === 1 && ij[0].status === "IGNORED" && c1 === c0 && !nj.stats.criticalSeen
+    ij.length === 1 && ij[0].status === "CONFIRMED" && ij[0].category === "Ambient Baseline" && c1 === Math.max(c0, 1) && nj.stats.criticalSeen
   );
   record(
     "S5f",
     "Sustained talking the classifier is unsure about (confidence 0.31)",
-    "UNVERIFIED (low_confidence), no strike",
+    "Confirmed General Noise violation",
     `${fmtInc(im)}; critical ${nm.stats.criticalSeen ? "ON" : "off"}`,
-    im.length === 1 && im[0].status === "UNVERIFIED" && im[0].filter_reason === "low_confidence" && !nm.stats.criticalSeen
+    im.length === 1 && im[0].status === "CONFIRMED" && im[0].category === "General Noise" && nm.stats.criticalSeen
   );
 }
 
@@ -480,22 +480,19 @@ async function sMlDown() {
   const status = await api("GET", "/api/system/status", { token: adminToken });
   ml.setMode("up");
   const recordedAfter = inc[0]?.duration_seconds;
-  // The admin reviews it: "Confirm as violation" gives the strike.
-  const confirm = inc[0] ? await api("PUT", `/api/incidents/${inc[0].id}`, { token: adminToken, body: { status: "CONFIRMED", category: "Loud Conversation" } }) : { status: 0 };
-  const e2 = await violationCount("e");
   record(
     "S6",
-    "ML service down + sustained loud talking, then the admin confirms it",
-    "Incident still recorded at 10 s, as UNVERIFIED (no strike, no bulb); \"Confirm as violation\" then gives the strike",
-    `${fmtInc(inc)} after ${recordedAfter}s; strikes ${e0}->${e1}; critical ${n.stats.criticalSeen ? "ON" : "off"}; /api/system/status ml_service=${status.data?.ml_service}; admin confirm ${confirm.status} -> strikes ${e2}`,
-    inc.length === 1 && inc[0].status === "UNVERIFIED" && inc[0].filter_reason === "no_classification" && recordedAfter === 10 && e1 === e0 && !n.stats.criticalSeen &&
-      status.data?.ml_service === "offline" && confirm.status === 200 && e2 === e0 + 1
+    "ML service down + sustained loud talking",
+    "Confirmed General Noise at 10 s, automatic strike and critical indicator",
+    `${fmtInc(inc)} after ${recordedAfter}s; strikes ${e0}->${e1}; critical ${n.stats.criticalSeen ? "ON" : "off"}; ML ${status.data?.ml_service}`,
+    inc.length === 1 && inc[0].status === "CONFIRMED" && inc[0].category === "General Noise" &&
+      recordedAfter === 10 && e1 === Math.max(e0, 1) && n.stats.criticalSeen && status.data?.ml_service === "offline"
   );
 }
 
 async function sMlSlow() {
   // The classifier answers 12 s late (slow laptop or tunnel): the incident is
-  // recorded at 10 s anyway (UNVERIFIED), and the late label then decides it.
+  // confirmed at 10 s, and the late result supplies its sound category.
   ml.setDelay(12000);
   const since = new Date().toISOString();
   const t0 = Date.now();
@@ -509,10 +506,10 @@ async function sMlSlow() {
   record(
     "S6b",
     "Slow classifier (labels arrive 12 s late) + sustained loud talking",
-    "Recorded at 10 s as UNVERIFIED; the late label turns it into a violation: strike, critical bulb while still loud",
+    "Confirmed at 10 s as General Noise; the late label describes the same violation",
     `created as ${created[0]?.incident.status} after ${inc[0]?.duration_seconds}s; now ${fmtInc(inc)}; WS incident:updated x${updated.length}; strikes ${d0}->${d1}; node critical ${n.stats.criticalSeen ? "ON" : "off"}`,
-    inc.length === 1 && created[0]?.incident.status === "UNVERIFIED" && inc[0].duration_seconds === 10 && inc[0].status === "CONFIRMED" &&
-      inc[0].category === "Loud Conversation" && updated.length >= 1 && d1 === d0 + 1 && n.stats.criticalSeen
+    inc.length === 1 && created[0]?.incident.status === "CONFIRMED" && created[0].incident.category === "General Noise" && inc[0].duration_seconds === 10 && inc[0].status === "CONFIRMED" &&
+      inc[0].category === "Loud Conversation" && updated.length >= 1 && d1 === Math.max(d0, 1) && n.stats.criticalSeen
   );
 }
 
@@ -578,7 +575,7 @@ async function sFiveNodes() {
     got[2].length === 1 && got[2][0].category === "Loud Conversation" && got[2][0].occupant?.id === occupants.f.id &&
     got[3].length === 0 &&
     got[4].length === 1 && got[4][0].category === "Music" && got[4][0].occupant?.id === occupants.c.id &&
-    got[5].length === 1 && got[5][0].status === "IGNORED" && got[5][0].top_class === "Traffic noise, roadway noise";
+    got[5].length === 1 && got[5][0].status === "CONFIRMED" && got[5][0].top_class === "Traffic noise, roadway noise";
   const counts = [];
   for (const [t] of plan) counts.push((await q("SELECT COALESCE(SUM(samples), 0)::int AS n FROM noise_readings WHERE table_id = $1 AND created_at >= $2", [tables[t].id, since]))[0].n);
   record(

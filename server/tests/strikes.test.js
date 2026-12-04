@@ -141,7 +141,7 @@ test("confirming a filtered incident needs a violation category, then creates th
   assert.equal(noCategory.status, 400);
   assert.match(noCategory.body.error, /Choose a category/);
 
-  const wrongCategory = await put(filtered.id, { status: "CONFIRMED", category: "Impact Noise" });
+  const wrongCategory = await put(filtered.id, { status: "CONFIRMED", category: "Unclassified" });
   assert.equal(wrongCategory.status, 400);
   assert.match(wrongCategory.body.error, /Loud Conversation, Mobile Phone Noise, Music/);
 
@@ -152,15 +152,16 @@ test("confirming a filtered incident needs a violation category, then creates th
   assert.equal((await violationsOf(o.id)).length, 1);
 });
 
-test("a new CONFIRMED incident must use a violation category", async () => {
+test("a new CONFIRMED incident accepts General Noise and rejects an undefined category", async () => {
   const { table } = await seated();
-  const res = await post(table.id, { category: "Impact Noise" });
-  assert.equal(res.status, 400);
+  const res = await post(table.id, { category: "General Noise" });
+  assert.equal(res.status, 201, res.body.error);
+  assert.equal((await post(table.id, { category: "Unclassified" })).status, 400);
   const ignored = await post(table.id, { category: "Impact Noise", status: "IGNORED" });
   assert.equal(ignored.status, 201, "impact noise can still be logged for review");
 });
 
-test("editing notes on an old CONFIRMED row with a non-violation category still works", async () => {
+test("editing notes on an old CONFIRMED row still works", async () => {
   const { table } = await seated();
   const { rows } = await query(
     "INSERT INTO incidents (table_id, category, db_level, status, occurred_at) VALUES ($1, 'Impact Noise', 66, 'CONFIRMED', NOW()) RETURNING id",

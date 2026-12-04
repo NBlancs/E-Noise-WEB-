@@ -23,13 +23,13 @@ export function MlServiceBadge({ status }) {
   const state = status?.ml_service;
   if (state === "offline") {
     return (
-      <span className="badge badge-warn" title="The sound classifier is not answering. Incidents are still recorded, as Unverified (no strike until an admin confirms one).">
+      <span className="badge badge-warn" title="Sustained levels can still trigger General Noise violations while the sound classifier is offline.">
         <i className="ti ti-ear-off" aria-hidden="true" /> ML service offline
       </span>
     );
   }
   if (state === "not_configured") {
-    return <span className="badge badge-neu" title="No ML_SERVICE_URL configured: incidents are recorded as Unverified (no strike until an admin confirms one)."><i className="ti ti-ear-off" aria-hidden="true" /> No classifier</span>;
+    return <span className="badge badge-neu" title="Sustained levels can still trigger General Noise violations without a sound classifier."><i className="ti ti-ear-off" aria-hidden="true" /> No classifier</span>;
   }
   return null;
 }

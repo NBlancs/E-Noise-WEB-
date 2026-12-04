@@ -5,6 +5,7 @@ import { api, query, resetDatabase, closeDatabase, createAdmin, createTable, bea
 import { ingestTelemetry } from "../src/services/telemetryService.js";
 import { flushReadings } from "../src/services/readingWindows.js";
 import { clearStatsCache } from "../src/services/tablesService.js";
+import { createWindow } from "../src/models/noiseReadingsModel.js";
 
 let auth;
 before(async () => {
@@ -48,4 +49,17 @@ test("an open window is only written once it is over (or on shutdown)", async ()
   assert.equal(await flushReadings({ now: new Date(now.getTime() + 10000) }), 1);
   const { rows } = await query("SELECT samples FROM noise_readings WHERE table_id = $1", [table.id]);
   assert.deepEqual(rows, [{ samples: 1 }]);
+});
+
+test("a replayed history insert counts once and distinct partial windows remain separate", async () => {
+  const table = await createTable();
+  const row = {
+    table_id: table.id, db_level: 50, peak_db: 60, samples: 5,
+    recorded_at: new Date().toISOString(), persistence_key: "976b316f-458e-478d-9bb8-7ed010647439"
+  };
+  await createWindow(row);
+  await createWindow(row);
+  await createWindow({ ...row, samples: 2, persistence_key: "976b316f-458e-478d-9bb8-7ed010647440" });
+  const { rows } = await query("SELECT samples FROM noise_readings WHERE table_id = $1 ORDER BY id", [table.id]);
+  assert.deepEqual(rows, [{ samples: 5 }, { samples: 2 }]);
 });

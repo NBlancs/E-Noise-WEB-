@@ -69,10 +69,10 @@ export const SCENARIOS = {
     { from: 5, to: 12, db: pass(80), label: "truck", jitter: 0.8 }
   ]),
   horn: program("horn", "A car horn (2 s at ~88 dB)", 14, [{ from: 5, to: 7, db: 88, label: "horn", jitter: 0.8 }]),
-  construction: program("construction", "Sustained hammering next door (~82 dB for 15 s): loud, but not a violation sound", 26, [
+  construction: program("construction", "Sustained hammering next door (~82 dB for 15 s)", 26, [
     { from: 3, to: 18, db: 82, label: "hammering" }
   ]),
-  traffic_jam: program("traffic_jam", "Sustained horns/traffic (~79 dB for 15 s): loud, but not a violation sound", 26, [
+  traffic_jam: program("traffic_jam", "Sustained horns/traffic (~79 dB for 15 s)", 26, [
     { from: 3, to: 18, db: 79, label: "traffic" }
   ]),
   // Calibration tones (docs/CALIBRATION.md): 1 kHz at ~50, 65 and 80 dB, 30 s each.

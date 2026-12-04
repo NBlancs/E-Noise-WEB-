@@ -1,5 +1,6 @@
 import { env } from "../config/env.js";
-import { ML_CATEGORIES } from "../data/constants.js";
+import { ML_CATEGORIES, ML_UNCLASSIFIED } from "../data/constants.js";
+import { MIN_CONFIDENCE } from "../utils/violationRules.js";
 
 // Thin HTTP client for the Python ML service (ml-service/, YAMNet). The
 // Node backend never runs inference itself: it forwards a raw WAV clip and
@@ -54,7 +55,7 @@ export async function classifyAudioClip(wavBuffer) {
   try {
     const res = await fetch(`${env.mlServiceUrl}/classify`, {
       method: "POST",
-      headers: headers({ "Content-Type": "audio/wav" }),
+      headers: headers({ "Content-Type": "audio/wav", "X-Min-Confidence": String(MIN_CONFIDENCE) }),
       body: wavBuffer,
       // A sleeping host can take a while to wake up; don't hang forever.
       signal: AbortSignal.timeout(15000)
@@ -64,22 +65,24 @@ export async function classifyAudioClip(wavBuffer) {
       // 4xx means the service is up but refused this clip (bad key, bad
       // audio); 5xx means it is not able to classify right now.
       health = res.status >= 500 ? "offline" : "online";
-      console.warn(`[ml-client] ${env.mlServiceUrl}/classify responded ${res.status}`);
+      console.warn(`[ml-client] Classifier returned HTTP ${res.status}.`);
       return null;
     }
 
     health = "online";
-    const data = await res.json();
-    if (!ML_CATEGORIES.includes(data.category) || typeof data.confidence !== "number" || data.confidence < 0 || data.confidence > 1) {
-      console.warn("[ml-client] Unexpected response shape from ML service:", data);
+    const data = await res.json().catch(() => null);
+    if (!data || (data.category !== ML_UNCLASSIFIED && !ML_CATEGORIES.includes(data.category)) ||
+        !Number.isFinite(data.confidence) || data.confidence < 0 || data.confidence > 1) {
+      console.warn("[ml-client] Invalid classification response.");
       return null;
     }
     const topClass = typeof data.top_class === "string" && data.top_class ? data.top_class.slice(0, 100) : null;
-    return { category: data.category, confidence: data.confidence, top_class: topClass };
-  } catch (err) {
+    const category = data.confidence >= MIN_CONFIDENCE ? data.category : ML_UNCLASSIFIED;
+    return { category, confidence: data.confidence, top_class: topClass };
+  } catch {
     // Most commonly: the ML service is not running.
     health = "offline";
-    console.warn("[ml-client] Could not reach ML service:", err.message);
+    console.warn("[ml-client] Could not reach ML service.");
     return null;
   }
 }

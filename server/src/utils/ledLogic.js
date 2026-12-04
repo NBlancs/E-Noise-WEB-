@@ -1,14 +1,9 @@
 import { env } from "../config/env.js";
 
-// Single source of truth for turning a dB reading + table thresholds into
-// the non-critical LED counts and the SAFE/WARNING/CRITICAL status label.
-// Shared by tablesService.js (REST reads) and telemetryService.js (MQTT
-// ingestion), so the two never drift apart.
+// Reference for the dashboard, legacy MQTT nodes, and the parity test for
+// the ESP32 implementation in firmware/enoise_node/led_bar.h.
 //
-// The critical bulb is deliberately NOT decided here: it only turns on for a
-// confirmed violation (loud for confirmation_seconds AND a violation sound),
-// which is a stateful decision made by telemetryService's confirmation
-// engine, not by a per-reading calculation.
+// The confirmation engine in telemetryService authorizes the critical bulb.
 
 // LED bands (provisional until calibration, docs/CALIBRATION.md), e.g. with
 // warning 68 / critical 75 and the defaults below:
@@ -19,7 +14,10 @@ import { env } from "../config/env.js";
 //   red 1      at critical (75), red 2 from critical + 5 dB (80)
 // The floor is at most 10 dB under the warning threshold, so a table with
 // a low warning threshold still gets a 10 dB green range.
-export function computeLedCounts(dbLevel, table, { greenFloor = env.ledGreenFloorDb, redStep = env.ledRedStepDb } = {}) {
+export function computeLedCounts(dbLevel, table, {
+  greenFloor = Number(table?.led_green_floor ?? env.ledGreenFloorDb),
+  redStep = Number(table?.led_red_step ?? env.ledRedStepDb)
+} = {}) {
   if (dbLevel == null) return { green: 0, yellow: 0, red: 0 };
 
   const warning = Number(table.warning_threshold);

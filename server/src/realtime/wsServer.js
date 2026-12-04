@@ -14,8 +14,7 @@ import { verifyAdminToken } from "../utils/verifyAdminToken.js";
 //   server -> client: { type: "connected" }
 //                      { type: "table:update", table: {...serialized table} }
 //                      { type: "incident:created", incident: {...} }
-//                      { type: "incident:updated", incident: {...} }  (a late
-//                        sound label decided an UNVERIFIED incident)
+//                      { type: "incident:updated", incident: {...} }
 //   client -> server: nothing required; the server replies to WebSocket
 //                      ping frames automatically. No client->server message
 //                      types are defined yet (the dashboard is read-only
@@ -95,6 +94,10 @@ function broadcast(payload) {
 
 export function broadcastTableUpdate(table) {
   broadcast({ type: "table:update", table });
+}
+
+export function hasDashboardClients() {
+  return clients.size > 0;
 }
 
 export function broadcastIncidentCreated(incident) {

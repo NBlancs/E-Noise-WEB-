@@ -1,19 +1,19 @@
 import { useEffect, useState } from "react";
 import { Modal } from "../common/Modal";
 import { Select } from "../common/FormFields";
-import { VIOLATION_CATEGORIES, FILTER_REASON_LABELS } from "../../constants";
+import { GENERAL_NOISE, VIOLATION_CATEGORIES, FILTER_REASON_LABELS } from "../../constants";
 import { formatDateTime, formatPercent, tableLabel } from "../../utils/formatting";
 
 // "Confirm as violation" for a filtered (IGNORED / UNVERIFIED) incident.
 // A category is required: it becomes the strike's category.
 export function ConfirmViolationModal({ incident, onClose, onConfirm }) {
-  const [category, setCategory] = useState(VIOLATION_CATEGORIES[0]);
+  const [category, setCategory] = useState(GENERAL_NOISE);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     if (!incident) return;
-    setCategory(VIOLATION_CATEGORIES.includes(incident.category) ? incident.category : VIOLATION_CATEGORIES[0]);
+    setCategory(VIOLATION_CATEGORIES.includes(incident.category) ? incident.category : GENERAL_NOISE);
     setError(null);
   }, [incident]);
 
@@ -38,7 +38,7 @@ export function ConfirmViolationModal({ incident, onClose, onConfirm }) {
             {tableLabel(incident.table)}, {formatDateTime(incident.occurred_at)}. Filtered because: {FILTER_REASON_LABELS[incident.filter_reason] || incident.filter_reason || "unknown"}.
             {incident.top_class && <> Heard as <strong>{incident.top_class}</strong>{incident.confidence != null && <> ({formatPercent(incident.confidence)}% confidence)</>}.</>}
           </p>
-          <Select label="Violation category" value={category} onChange={setCategory} options={VIOLATION_CATEGORIES} hint="Only these categories count as violations." />
+          <Select label="Violation category" value={category} onChange={setCategory} options={VIOLATION_CATEGORIES} hint="Use General Noise when the sound is unclear." />
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="form-actions">
             <button type="button" className="btn" onClick={onClose}>Cancel</button>

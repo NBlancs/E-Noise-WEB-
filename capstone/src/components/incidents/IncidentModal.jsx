@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Modal } from "../common/Modal";
 import { Input, Select, Textarea } from "../common/FormFields";
-import { INCIDENT_STATUSES, ML_CATEGORIES, VIOLATION_CATEGORIES } from "../../constants";
+import { GENERAL_NOISE, INCIDENT_STATUSES, VIOLATION_CATEGORIES } from "../../constants";
 import { fromDatetimeLocal, toDatetimeLocal } from "../../utils/dates";
 
-const EMPTY = { table_id: "", category: VIOLATION_CATEGORIES[0], db_level: "", confidence: "", occurred_at: "", bulb_triggered: "No", status: "CONFIRMED", notes: "" };
+const EMPTY = { table_id: "", category: GENERAL_NOISE, db_level: "", confidence: "", occurred_at: "", bulb_triggered: "No", status: "CONFIRMED", notes: "" };
 
 // Turns an incident from the API into form values (confidence 0.87 -> "87").
 function toForm(incident) {
@@ -83,7 +83,7 @@ export function IncidentModal({ open, tables, initial, onClose, onSubmit }) {
   const tableOptions = [{ value: "", label: "Select a table" }, ...tables.map(t => ({ value: String(t.id), label: `Table ${t.table_number}` }))];
   const categoryOptions = form.status === "CONFIRMED"
     ? VIOLATION_CATEGORIES
-    : [{ value: "", label: "No category" }, ...ML_CATEGORIES];
+    : [{ value: "", label: "No category" }, ...VIOLATION_CATEGORIES];
 
   return (
     <Modal open={open} title={editing ? `Edit incident #${initial.id}` : "Log incident"} subtitle="Only CONFIRMED incidents count as a violation (strike) for the table's occupant" onClose={onClose}>
@@ -99,7 +99,7 @@ export function IncidentModal({ open, tables, initial, onClose, onSubmit }) {
             onChange={update("category")}
             options={categoryOptions}
             error={errors.category}
-            hint={form.status === "CONFIRMED" ? "Only violation sounds can be confirmed." : "Optional for non-confirmed incidents."}
+            hint={form.status === "CONFIRMED" ? "Use General Noise when the sound is unclear." : "Optional for non-confirmed incidents."}
           />
           <Input label="dB level" type="number" inputMode="decimal" min="0" max="200" step="0.1" value={form.db_level} onChange={update("db_level")} error={errors.db_level} required />
         </div>

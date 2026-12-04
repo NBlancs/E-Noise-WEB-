@@ -2,13 +2,14 @@
 // decide what a node publishes, so the virtual node behaves like the real
 // one. Keep the numbers in sync with the .ino file.
 //
-// What the real node does every second:
-//   1. samples the MAX9814 on GPIO34 at ~4 kHz (analogReadMilliVolts)
+// Model of the current MAX4466 level path:
+//   1. samples GPIO34 with a 4 kHz target (analogReadMilliVolts)
 //   2. passes each sample through a 150 Hz high-pass filter (removes the DC
 //      bias and highway rumble) and takes the RMS of the result (mV)
-//   3. turns the RMS into dB with CAL_TABLE (linear in 20*log10(mV)),
+//   3. turns the RMS into dB (est.) with the provisional curve from level_measurement.h,
 //      clamped to DB_FLOOR..DB_CEIL
-//   4. publishes {"db_level": <one decimal>, "fw": "1.2.0"} on enoise/<NODE_ID>/telemetry
+// The simulator still publishes as a legacy MQTT node. This preserves its
+// backend-driven LED scenarios. Local-bar parity is tested separately.
 // No A-weighting (only the high-pass), no timestamp, no classification.
 
 export const FIRMWARE_VERSION = "1.2.0";
@@ -36,7 +37,7 @@ export const CAL_TABLE = [
 export const DB_FLOOR = 30.0;
 export const DB_CEIL = 100.0;
 
-const MIC_BIAS_MV = 1250; // MAX9814 output sits around 1.25 V
+const MIC_BIAS_MV = 1650; // simulated MAX4466 mid-supply at 3.3 V
 
 const log20 = mv => 20 * Math.log10(mv);
 

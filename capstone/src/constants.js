@@ -8,7 +8,8 @@ export const ML_CATEGORIES = ["Loud Conversation", "Mobile Phone Noise", "Music"
 // Categories that can become a CONFIRMED violation. Mirrors
 // server/src/data/constants.js VIOLATION_CATEGORIES (the server decides;
 // the dashboard only uses this for labels and the category picker).
-export const VIOLATION_CATEGORIES = ["Loud Conversation", "Mobile Phone Noise", "Music"];
+export const GENERAL_NOISE = "General Noise";
+export const VIOLATION_CATEGORIES = [...ML_CATEGORIES, GENERAL_NOISE];
 
 // Statuses shown under the "Filtered" tab of Incident Logs: loud events the
 // server decided were not violations (or could not verify).

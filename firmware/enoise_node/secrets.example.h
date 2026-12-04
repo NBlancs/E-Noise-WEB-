@@ -11,7 +11,8 @@
 // Use ONE SET OF CREDENTIALS PER NODE (see README "Per-node MQTT
 // credentials"): in the broker's access management create a user for this
 // node that may only publish to enoise/<NODE_ID>/telemetry, /status,
-// /audio and subscribe to enoise/<NODE_ID>/led, /audio-request. A stolen
+// /audio, /config-ack and subscribe to enoise/<NODE_ID>/led, /audio-request,
+// /config. A stolen
 // node then can't impersonate other tables.
 #define MQTT_HOST "xxxxxxxx.s1.eu.hivemq.cloud"
 #define MQTT_PORT 8883

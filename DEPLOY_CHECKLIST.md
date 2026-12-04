@@ -4,11 +4,19 @@
 a file in the repo.** They go only into the Neon/Render/Vercel/Brevo dashboards
 and your PowerShell window.
 
-> **Update (2026-12-01):** `deploy-prep` is merged and live, with migrations
-> 001–018 on `enoise-prod` and `enoise-dev`. To put the `defense-fixes`
-> branch live (migration 019, Render settings, firmware 1.2.0), follow
-> **docs/PRODUCTION_UPDATE.md**. The sections below are kept as the history of
-> the first deployment.
+**Current Phase 8 checkpoint (2026-12-03).** The defense build uses MAX4466 firmware 1.6.0 and migrations 001–021. The configured Neon ledger contained all 21 filenames in a read-only check. HiveMQ accepted a clean authenticated TLS connection. The hosted API and dashboard returned HTTP 200. Physical validation and the full hosted data path remain pending. [Integration report](docs/PHASE_8_INTEGRATION.md)
+
+## Current release order
+
+1. On the selected database, run `npm run db:migrate` from `server/`. The migrator applies pending files by number. Confirm 019 (late labels), then 020 (idempotency keys for incidents and history), then 021 (versioned LED configuration). An up-to-date database reports no pending migrations. Use local demo seeding only on the isolated demonstration database.
+2. Deploy the API and dashboard with the matching environment. The API accepts raw dB (est.) and publishes approved critical state. Confirm the legacy LED command path if older test clients are still needed. Verify the configured broker ACLs for telemetry, status, config, config-ack, LED, audio request, and non-retained audio on a designated test node.
+3. Apply migrations through `022`, then start the backend and the optional YAMNet service. Set the same `ML_API_KEY` on both ends. Check `/health`, then verify a timed WAV and a General Noise violation through the test path.
+4. Confirm the broker plan. HiveMQ Cloud Serverless retires on 2026-12-31. Verify any replacement's hostname, TLS trust, credentials, and topic permissions before relying on it. [HiveMQ retirement notice](https://docs.hivemq.com/hivemq-cloud/serverless-end-of-life.html)
+5. Commission the fixed-gain MAX4466 using the isolated worksheet. The Phase 8 workstation only listed Bluetooth COM5 and COM6. Resolve USB serial detection before flashing and recording hardware observations. [Bench worksheet](docs/PHASE_7_MAX4466.md)
+
+## Earlier deployment records
+
+On 2026-12-01 `deploy-prep` was live with migrations 001–018. See [the December 1 runbook](docs/PRODUCTION_UPDATE.md) for that rollout.
 
 Production on 2026-11-25 (before the `deploy-prep` merge): Render (Singapore) and Vercel
 (https://e-noise-web.vercel.app) ran the **old `main`**. `enoise-prod` was
@@ -16,7 +24,7 @@ migrated with the **old 017** (data only). Login and Brevo email worked.
 
 ---
 
-## A. Done by Claude Code (branch `deploy-prep`, verified locally)
+## A. Historical deploy-prep verification
 
 | Area | Change |
 |---|---|
@@ -150,23 +158,22 @@ The tables the old 017 inserted stay; they are your real 7 tables.
 
 **Devices:**
 
-21. Switch each MAX9814's AGC off (TH to MICBIAS, or another microphone):
-    docs/CALIBRATION.md section 2.
-22. Flash firmware 1.1.0 to every node (each with its own `secrets.h`).
-23. On each table page, check `Firmware 1.1.0`.
-24. Calibrate every node (docs/CALIBRATION.md) and enter its offset/gain in
-    Table Configuration.
+21. Use the permanent MAX4466 on 3V3, common ground and GPIO34. Check headroom and fix the trimmer setting. [Bench procedure](docs/CALIBRATION.md)
+22. Apply current backend migrations through `021` and enable each node's `config` and `config-ack` topic permissions. [MQTT configuration](docs/LED_CONFIGURATION.md)
+23. Flash firmware 1.6.0 once the USB serial port is available. Verify the device and applied configuration revisions.
+24. Enter any software gain and offset in Table Configuration and repeat the threshold checks.
 25. Set the nodes' power to the opening hours (section B).
 
-**If something goes wrong:** Render → **Deploys** → the previous deploy →
-**Rollback**. Migration 018 only added columns, so the old code runs fine on
-the migrated database.
+The original rollout's fallback was a Render rollback after additive migration 018. For the current build, check compatibility with the applied schema before choosing a rollback.
 
 ## F. Migrations after 017
 
 | File | What it does | Run on |
 |---|---|---|
-| `018_calibration_firmware_reading_windows.sql` | Adds `tables.calibration_offset_db` (0), `tables.calibration_gain` (1) with a range check; `sensor_status.raw_db`, `sensor_status.firmware_version`; `noise_readings.peak_db`, `noise_readings.samples` (1) | `enoise-prod` and `enoise-dev`, with `npm run db:migrate` (section E steps 3–9) |
+| `018_calibration_firmware_reading_windows.sql` | Calibration settings, raw estimate and firmware version, and reading-window columns | Selected environment |
+| `019_defense_fixes.sql` | Existing late-label tracking and defense fixes | Selected environment |
+| `020_retry_safe_telemetry.sql` | Automatic incident and history idempotency keys | Selected environment |
+| `021_led_configuration.sql` | LED configuration sequence, revision trigger, band settings, and node acknowledgment | Selected environment |
 
 **Every time a new migration is merged:** run `npm run db:migrate` against Neon
 again. Render's build does not run migrations.
