@@ -1,0 +1,12 @@
+{
+  "name": "project-enoise-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "dev": "node tools/dev-all.mjs",
+    "install:all": "npm --prefix server install && npm --prefix capstone install"
+  }
+}

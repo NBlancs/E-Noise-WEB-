@@ -243,6 +243,8 @@ h1, h2, h3 { font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
 /* Filter bar (date ranges etc.) */
 .filter-bar { display: flex; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
 .filter-bar .form-group { margin-bottom: 0; min-width: 150px; flex: 0 1 190px; }
+.filter-bar .filter-search { flex: 1 1 240px; min-width: 200px; }
+.filter-bar .filter-search .form-group { width: 100%; max-width: none; }
 
 /* Data table: scrolls sideways on tablets, turns into stacked cards on phones */
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
