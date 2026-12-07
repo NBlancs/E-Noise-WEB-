@@ -5,13 +5,15 @@ import { IncidentTable } from "../components/incidents/IncidentTable";
 import { IncidentModal } from "../components/incidents/IncidentModal";
 import { ConfirmViolationModal } from "../components/incidents/ConfirmViolationModal";
 import { ConfirmDialog } from "../components/common/Modal";
-import { Select } from "../components/common/FormFields";
+import { Input, Select } from "../components/common/FormFields";
+import { Pager } from "../components/common/Pager";
 import { AsyncSection } from "../components/common/UiStates";
 import { useIncidents } from "../hooks/useIncidents";
 import { useTables } from "../hooks/useTables";
 import { incidentsApi } from "../services/incidents";
 import { exportsApi } from "../services/exports";
 import { rangeParams } from "../utils/dates";
+import { matchesIncidentQuery, paginateItems } from "../utils/incidentsFilter";
 import { useToast } from "../context/ToastContext";
 import { FILTERED_STATUSES } from "../constants";
 
@@ -21,6 +23,14 @@ const RANGES = [
   { value: "7d", label: "Last 7 days" },
   { value: "30d", label: "Last 30 days" }
 ];
+
+const PAGE_SIZES = [
+  { value: "10", label: "10 per page" },
+  { value: "25", label: "25 per page" },
+  { value: "50", label: "50 per page" }
+];
+
+const INITIAL_PAGES = { violations: 0, filtered: 0, dismissed: 0 };
 
 // Violations = CONFIRMED (strikes). Filtered = loud events the server did
 // not confirm (IGNORED: not a violation sound / paused table; UNVERIFIED:
@@ -36,8 +46,17 @@ const startOfToday = () => rangeParams("today").from;
 export default function IncidentLogs() {
   const [range, setRange] = useState("all");
   const [tableId, setTableId] = useState("");
+  const [search, setSearch] = useState("");
   const [tab, setTab] = useState("violations");
+  const [pageSize, setPageSize] = useState(10);
+  const [pageByTab, setPageByTab] = useState(INITIAL_PAGES);
   const params = useMemo(() => ({ ...rangeParams(range), table_id: tableId }), [range, tableId]);
+
+  const resetPages = () => setPageByTab(INITIAL_PAGES);
+  const handleRangeChange = next => { setRange(next); resetPages(); };
+  const handleTableChange = next => { setTableId(next); resetPages(); };
+  const handleSearchChange = next => { setSearch(next); resetPages(); };
+  const handlePageSizeChange = next => { setPageSize(Number(next)); resetPages(); };
 
   const incidentsQuery = useIncidents(params);
   const tablesQuery = useTables();
@@ -48,17 +67,21 @@ export default function IncidentLogs() {
   const [deleting, setDeleting] = useState(false);
   const [busyId, setBusyId] = useState(null);
 
-  const incidents = incidentsQuery.data?.incidents ?? [];
+  const incidents = useMemo(() => incidentsQuery.data?.incidents ?? [], [incidentsQuery.data]);
   const tables = tablesQuery.data?.tables ?? [];
   const confirmed = incidents.filter(i => i.status === "CONFIRMED");
   // Exact category match (no substring matching).
   const count = category => confirmed.filter(i => i.category === category).length;
   const today = startOfToday();
   const filteredToday = incidents.filter(i => FILTERED_STATUSES.includes(i.status) && i.occurred_at >= today).length;
-  const tabCounts = Object.fromEntries(TABS.map(t => [t.key, incidents.filter(i => t.statuses.includes(i.status)).length]));
+  const trimmedSearch = search.trim();
+  const searched = useMemo(() => incidents.filter(i => matchesIncidentQuery(i, trimmedSearch)), [incidents, trimmedSearch]);
+  const inTab = (incident, t) => t.statuses.includes(incident.status) || (t.key === "violations" && incident.status === "MONITORING");
+  const tabCounts = Object.fromEntries(TABS.map(t => [t.key, searched.filter(i => inTab(i, t)).length]));
   // MONITORING rows (manual/legacy) are shown with the violations tab.
   const activeTab = TABS.find(t => t.key === tab);
-  const shown = incidents.filter(i => activeTab.statuses.includes(i.status) || (tab === "violations" && i.status === "MONITORING"));
+  const shown = searched.filter(i => inTab(i, activeTab));
+  const paged = paginateItems(shown, pageByTab[tab] ?? 0, pageSize);
 
   const save = async payload => {
     if (modal.incident) await incidentsApi.update(modal.incident.id, payload);
@@ -107,11 +130,13 @@ export default function IncidentLogs() {
 
   const exportCsv = () => exportsApi.incidents(params).catch(err => showToast(err.message || "Export failed", "error"));
 
-  const emptyProps = {
-    violations: { icon: "ti-mood-smile", title: "No violations found", subtitle: "Confirmed violations from the sensors appear here automatically." },
-    filtered: { icon: "ti-filter", title: "Nothing to review", subtitle: "Loud events that were not a violation sound (door slams, coughs, typing...) or had no usable label appear here." },
-    dismissed: { icon: "ti-check", title: "Nothing dismissed", subtitle: "Incidents an admin reviewed and dismissed appear here." }
-  }[tab];
+  const emptyProps = trimmedSearch
+    ? { icon: "ti-search", title: "No matching incidents", subtitle: `No ${activeTab.label.toLowerCase()} match "${trimmedSearch}".` }
+    : {
+      violations: { icon: "ti-mood-smile", title: "No violations found", subtitle: "Confirmed violations from the sensors appear here automatically." },
+      filtered: { icon: "ti-filter", title: "Nothing to review", subtitle: "Loud events that were not a violation sound (door slams, coughs, typing...) or had no usable label appear here." },
+      dismissed: { icon: "ti-check", title: "Nothing dismissed", subtitle: "Incidents an admin reviewed and dismissed appear here." }
+    }[tab];
 
   return (
     <div className="page">
@@ -142,29 +167,51 @@ export default function IncidentLogs() {
         </div>
         <div className="card-section">
           <div className="filter-bar">
-            <Select label="Period" value={range} onChange={setRange} options={RANGES} />
-            <Select label="Table" value={tableId} onChange={setTableId} options={[{ value: "", label: "All tables" }, ...tables.map(t => ({ value: String(t.id), label: `Table ${t.table_number}` }))]} />
+            <div className="filter-search">
+              <Input
+                label="Search"
+                type="search"
+                value={search}
+                onChange={handleSearchChange}
+                placeholder="ID, table, occupant, sound, status..."
+              />
+            </div>
+            <Select label="Period" value={range} onChange={handleRangeChange} options={RANGES} />
+            <Select label="Table" value={tableId} onChange={handleTableChange} options={[{ value: "", label: "All tables" }, ...tables.map(t => ({ value: String(t.id), label: `Table ${t.table_number}` }))]} />
+            <Select label="Show" value={String(pageSize)} onChange={handlePageSizeChange} options={PAGE_SIZES} />
           </div>
         </div>
         <AsyncSection
           loading={incidentsQuery.loading}
           error={incidentsQuery.error}
-          data={shown}
+          data={paged.items}
           isEmpty={d => !d.length}
           onRetry={incidentsQuery.reload}
           loadingLabel="Loading incidents..."
           emptyProps={emptyProps}
         >
           {data => (
-            <IncidentTable
-              incidents={data}
-              mode={tab}
-              busyId={busyId}
-              onEdit={incident => setModal({ open: true, incident })}
-              onDelete={setConfirmDelete}
-              onConfirm={setConfirmViolation}
-              onKeepIgnored={keepIgnored}
-            />
+            <>
+              <IncidentTable
+                incidents={data}
+                mode={tab}
+                busyId={busyId}
+                onEdit={incident => setModal({ open: true, incident })}
+                onDelete={setConfirmDelete}
+                onConfirm={setConfirmViolation}
+                onKeepIgnored={keepIgnored}
+              />
+              <div className="card-footer">
+                <Pager
+                  total={paged.total}
+                  offset={paged.offset}
+                  count={paged.items.length}
+                  pageSize={pageSize}
+                  onPage={nextPage => setPageByTab(prev => ({ ...prev, [tab]: nextPage }))}
+                  label={tab === "violations" ? "violations" : "incidents"}
+                />
+              </div>
+            </>
           )}
         </AsyncSection>
       </div>

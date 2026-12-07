@@ -43,7 +43,6 @@ test("a good answer includes top_class and marks the service up", async () => {
   assert.equal(sent.headers["x-api-key"], "secret-key");
   assert.equal(sent.headers["content-type"], "audio/wav");
   assert.equal(sent.headers["x-min-confidence"], String(env.minConfidence));
-});
 
 test("Unclassified is a valid response and weak legacy ambient labels become Unclassified", async () => {
   env.mlServiceUrl = fake.url;
@@ -74,6 +73,13 @@ test("Music is an accepted category; an unknown one is rejected but the service 
   assert.equal(isMlServiceUp(), true);
   fake.setResponse(() => ({ category: "Music", confidence: 0.75 }));
   assert.deepEqual(await classifyAudioClip(fakeWav()), { category: "Music", confidence: 0.75, top_class: null }, "top_class is optional");
+});
+
+test("an Unclassified response retains the score and best class", async () => {
+  env.mlServiceUrl = fake.url;
+  const result = { category: "Unclassified", confidence: 0.3, top_class: "Speech" };
+  fake.setResponse(() => result);
+  assert.deepEqual(await classifyAudioClip(fakeWav()), result);
 });
 
 test("a 5xx answer marks the service down; /health brings it back", async () => {
