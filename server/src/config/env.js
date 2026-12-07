@@ -81,9 +81,15 @@ const minConfidence = readNumber("MIN_CONFIDENCE", 0.5, { min: 0, max: 1 });
 if (process.env.PHONE_CONFIRMATION_SECONDS && nodeEnv !== "test") {
   console.warn("[config] PHONE_CONFIRMATION_SECONDS is no longer used and is ignored. Remove it from the environment.");
 }
-// Strikes one occupant can get in any rolling 24 hours, so a long noisy
-// session can't produce a 3-strike ban within minutes.
-const maxStrikesPerDay = readNumber("MAX_STRIKES_PER_DAY", 1, { min: 1, max: 100, integer: true });
+// Per-category strike cooldown in hours: a duplicate confirmed violation of
+// the same category (e.g. Music -> Music) within this window is logged as
+// CONFIRMED but does not earn another strike; after this cooldown expires,
+// a repeat violation of that category counts as a new strike. Different
+// categories are not blocked by each other. Set to 0 to disable.
+const strikeCooldownHours = readNumber("STRIKE_COOLDOWN_HOURS", 2, { min: 0, max: 168 });
+if (process.env.MAX_STRIKES_PER_DAY && nodeEnv !== "test") {
+  console.warn("[config] MAX_STRIKES_PER_DAY is no longer used (replaced by STRIKE_COOLDOWN_HOURS) and is ignored. Remove it from the environment.");
+}
 // No new streak starts on a table for this long after one was decided.
 const violationCooldownSeconds = readNumber("VIOLATION_COOLDOWN_SECONDS", 120, { min: 0, max: 86400, integer: true });
 
@@ -166,7 +172,7 @@ export const env = {
   mlServiceUrl,
   mlApiKey,
   minConfidence,
-  maxStrikesPerDay,
+  strikeCooldownHours,
   violationCooldownSeconds,
   audioRequestCooldownSeconds,
   audioFreshReadingSeconds,

@@ -6,14 +6,13 @@ import { BAN_VIOLATION_THRESHOLD } from "../data/constants.js";
 
 const BAN_DURATION_DAYS = 7; // one week
 
-// Hours in the rolling window for the daily strike cap.
-const STRIKE_CAP_WINDOW_HOURS = 24;
-
 /**
  * Ban rule (the backend decides; the frontend only shows the result):
  * - A CONFIRMED incident linked to an occupant creates one violation,
- *   unless the occupant already got MAX_STRIKES_PER_DAY strikes in the
- *   last 24 h (the incident stays CONFIRMED, it just isn't a new strike).
+ *   unless the occupant already got a strike for the same category in the
+ *   last STRIKE_COOLDOWN_HOURS hours (default 2 h; the incident stays
+ *   CONFIRMED, it just isn't a new strike until the cooldown passes).
+ *   Different violation categories do not block each other.
  *   IGNORED / UNVERIFIED / DISMISSED incidents never create one.
  * - Strikes = violations since the occupant's last ban started (or ever),
  *   inside the last VIOLATION_RETENTION_DAYS days.
@@ -33,8 +32,11 @@ export async function recordViolationIfApplicable(incident, client) {
   const occupant = await occupantsModel.findByIdForUpdate(incident.occupant_id, client);
   if (!occupant) return null;
 
-  // Daily cap: continuous noise can't stack up a 3-strike ban in minutes.
-  if (await violationsModel.countRecent(occupant.id, STRIKE_CAP_WINDOW_HOURS, client) >= env.maxStrikesPerDay) return null;
+  // Per-category strike cooldown: a duplicate violation of the same category
+  // within STRIKE_COOLDOWN_HOURS does not earn another strike.
+  if (await violationsModel.hasRecentInCategory(occupant.id, incident.category, env.strikeCooldownHours, client)) {
+    return null;
+  }
 
   const violation = await violationsModel.create(
     {

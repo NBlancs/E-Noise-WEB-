@@ -7,9 +7,9 @@ import { api, resetDatabase, closeDatabase, createAdmin, createTable, createOccu
 
 let auth;
 before(async () => {
-  // These tests are about the ban rule itself; the daily strike cap has
-  // its own tests in strikes.test.js.
-  env.maxStrikesPerDay = 100;
+  // These tests are about the ban rule itself; the per-category strike
+  // cooldown has its own tests in strikes.test.js.
+  env.strikeCooldownHours = 0;
   await resetDatabase();
   auth = bearer((await createAdmin()).token);
 });
