@@ -29,14 +29,23 @@ export async function countStrikes(occupantId, windowDays, client) {
   return rows[0].count;
 }
 
-/** Violations for an occupant in the last `hours` hours (daily strike cap). */
-export async function countRecent(occupantId, hours, client) {
+/**
+ * Whether the occupant already earned a strike for the same violation
+ * category within the last `hours` hours (per-category strike cooldown).
+ */
+export async function hasRecentInCategory(occupantId, category, hours, client) {
+  if (!category || !(hours > 0)) return false;
   const { rows } = await runnerFor(client).query(
-    `SELECT COUNT(*)::int AS count FROM violations
-     WHERE occupant_id = $1 AND created_at > clock_timestamp() - make_interval(hours => $2)`,
-    [occupantId, hours]
+    `SELECT 1
+     FROM violations v
+     JOIN incidents i ON i.id = v.incident_id
+     WHERE v.occupant_id = $1
+       AND i.category = $2
+       AND v.created_at > clock_timestamp() - make_interval(secs => $3)
+     LIMIT 1`,
+    [occupantId, category, hours * 3600]
   );
-  return rows[0].count;
+  return rows.length > 0;
 }
 
 /**

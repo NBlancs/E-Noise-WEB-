@@ -7,9 +7,9 @@ import { escapeCell } from "../src/utils/csv.js";
 
 let auth, tableA, tableB;
 before(async () => {
-  // Two strikes for one occupant on one day: lift the daily cap here
-  // (strikes.test.js covers the cap).
-  env.maxStrikesPerDay = 100;
+  // Two strikes for one occupant on one day: disable the strike cooldown here
+  // (strikes.test.js covers the cooldown).
+  env.strikeCooldownHours = 0;
   await resetDatabase();
   auth = bearer((await createAdmin()).token);
   tableA = await createTable();

@@ -1,6 +1,6 @@
-// Strikes and bans after violation gating: the daily strike cap, lifting a
-// ban by recounting when an incident leaves CONFIRMED, and confirming a
-// filtered incident (category required).
+// Strikes and bans after violation gating: the 2-hour per-category strike
+// cooldown, lifting a ban by recounting when an incident leaves CONFIRMED,
+// and confirming a filtered incident (category required).
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { api, resetDatabase, closeDatabase, createAdmin, createTable, createOccupant, assign, bearer, query } from "./helpers.js";
@@ -13,7 +13,7 @@ before(async () => {
 });
 after(closeDatabase);
 beforeEach(() => {
-  env.maxStrikesPerDay = 1;
+  env.strikeCooldownHours = 2;
 });
 
 const post = (tableId, extra = {}) =>
@@ -25,7 +25,7 @@ const violationsOf = async id => (await query("SELECT * FROM violations WHERE oc
 // Moves everything about an occupant `hours` into the past (violations,
 // ban dates, strike windows), as if that time had passed.
 async function age(occupantId, hours) {
-  const shift = `make_interval(hours => ${Number(hours)})`;
+  const shift = `make_interval(secs => ${Number(hours) * 3600})`;
   await query(`UPDATE violations SET created_at = created_at - ${shift} WHERE occupant_id = $1`, [occupantId]);
   await query(
     `UPDATE occupants SET ban_started_at = ban_started_at - ${shift}, ban_until = ban_until - ${shift},
@@ -41,45 +41,67 @@ async function seated() {
   return { table, o };
 }
 
-// Three strikes on three different days -> banned.
+// Three strikes separated by >2 h -> banned.
 async function banned() {
   const { table, o } = await seated();
   const ids = [];
-  for (let day = 0; day < 3; day++) {
-    if (day) await age(o.id, 25);
+  for (let i = 0; i < 3; i++) {
+    if (i) await age(o.id, 3);
     ids.push((await post(table.id)).body.incident.id);
   }
   assert.equal((await occupantOf(o.id)).status, "BANNED");
   return { table, o, ids };
 }
 
-test("daily strike cap: a second confirmed incident within 24 h is not a strike", async () => {
+test("per-category strike cooldown: duplicate same-category within 2 h is not a strike, after 2 h it counts", async () => {
   const { table, o } = await seated();
-  const first = await post(table.id);
-  const second = await post(table.id);
-  assert.equal(second.status, 201);
-  assert.equal(second.body.incident.status, "CONFIRMED", "still logged as a violation");
-  assert.equal((await violationsOf(o.id)).length, 1, "but only one strike");
+  const first = await post(table.id, { category: "Music" });
+  assert.equal(first.status, 201);
+  assert.equal((await violationsOf(o.id)).length, 1);
+
+  const dupImmediate = await post(table.id, { category: "Music" });
+  assert.equal(dupImmediate.status, 201);
+  assert.equal(dupImmediate.body.incident.status, "CONFIRMED", "still logged as a violation");
+  assert.equal((await violationsOf(o.id)).length, 1, "duplicate within 2 h does not earn a strike");
   assert.equal((await occupantOf(o.id)).strikes, 1);
 
-  await age(o.id, 25);
-  await post(table.id);
-  assert.equal((await violationsOf(o.id)).length, 2, "a day later it counts again");
-  assert.ok(first.body.incident.id);
+  await age(o.id, 1.5);
+  await post(table.id, { category: "Music" });
+  assert.equal((await violationsOf(o.id)).length, 1, "at 1.5 h it is still in cooldown");
+
+  await age(o.id, 1);
+  const afterCooldown = await post(table.id, { category: "Music" });
+  assert.equal(afterCooldown.status, 201);
+  assert.equal((await violationsOf(o.id)).length, 2, "after 2.5 h (>2 h) the repeat violation earns a strike");
+  assert.equal((await occupantOf(o.id)).strikes, 2);
 });
 
-test("continuous noise can't ban someone within minutes", async () => {
+test("different violation categories within 2 h still earn strikes", async () => {
   const { table, o } = await seated();
-  for (let i = 0; i < 6; i++) await post(table.id);
+  await post(table.id, { category: "Music" });
+  assert.equal((await occupantOf(o.id)).strikes, 1);
+
+  await post(table.id, { category: "Loud Conversation" });
+  assert.equal((await occupantOf(o.id)).strikes, 2);
+
+  await post(table.id, { category: "Mobile Phone Noise" });
+  const occ = await occupantOf(o.id);
+  assert.equal(occ.strikes, 3);
+  assert.equal(occ.status, "BANNED");
+});
+
+test("repeated same-category noise can't ban someone within minutes", async () => {
+  const { table, o } = await seated();
+  for (let i = 0; i < 6; i++) await post(table.id, { category: "Music" });
   const occ = await occupantOf(o.id);
   assert.equal(occ.status, "ACTIVE");
   assert.equal(occ.strikes, 1);
 });
 
-test("the cap is configurable", async () => {
-  env.maxStrikesPerDay = 3;
+test("the cooldown is configurable", async () => {
+  env.strikeCooldownHours = 0;
   const { table, o } = await seated();
-  for (let i = 0; i < 3; i++) await post(table.id);
+  for (let i = 0; i < 3; i++) await post(table.id, { category: "Music" });
   assert.equal((await occupantOf(o.id)).status, "BANNED");
   assert.equal((await violationsOf(o.id)).length, 3);
 });

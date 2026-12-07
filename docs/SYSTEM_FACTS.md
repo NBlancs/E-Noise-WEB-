@@ -31,7 +31,7 @@ Anything not checked on real hardware is marked **TODO (hardware)**.
 | Who gets the strike | the occupant assigned to the table when the streak started; nobody assigned = no strike | `incidentsService.js` (`createIncident`, `occupantAt`) |
 | Critical bulb (11th LED) | only for a CONFIRMED incident while the noise is still going, and only while the node is online | `telemetryService.js:199-231` (`decide`), `telemetryService.js:253`, `server/src/services/tablesService.js:113` |
 | Cooldown after an incident | 120 s per table (no new streak starts) | `env.js:88` (`VIOLATION_COOLDOWN_SECONDS`) |
-| Daily strike cap | 1 strike per occupant per rolling 24 h | `env.js:86` (`MAX_STRIKES_PER_DAY`), `violationsService.js:10`, `violationsService.js:37` |
+| Strike cooldown | 2 h per occupant per violation category (duplicate same-category violations do not add a strike until 2 h pass; different categories still count) | `env.js:89` (`STRIKE_COOLDOWN_HOURS`), `violationsService.js:37`, `violationsModel.js:36` (`hasRecentInCategory`) |
 | Ban rule | 3 strikes within the last 30 days → banned for 7 days, released from the table, strike count restarts at 0 | `server/src/data/constants.js:19` (3), `env.js:47` (30 days), `violationsService.js:7` (7 days), `violationsService.js:52-54`, `server/src/models/occupantsModel.js:64-72` |
 
 ## 2. LED band mapping (11 LEDs: 5 green, 3 yellow, 2 red, 1 critical)

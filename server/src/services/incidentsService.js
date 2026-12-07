@@ -122,7 +122,7 @@ export async function createIncident(body = {}, { occupantAt } = {}) {
 /**
  * A late sound label arrived for an UNVERIFIED incident. `verdict` comes
  * from decideVerdict(): CONFIRMED gets the strike (same rules as always:
- * daily cap, 3-in-30-days ban, all in one transaction); IGNORED is "not a
+ * per-category strike cooldown, 3-in-30-days ban, all in one transaction); IGNORED is "not a
  * violation". Returns the updated incident, or null if it was no longer
  * UNVERIFIED (e.g. an admin already reviewed it).
  */
