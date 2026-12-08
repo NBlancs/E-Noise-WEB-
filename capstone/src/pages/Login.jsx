@@ -41,7 +41,7 @@ export default function Login() {
   };
 
   return (
-    <AuthLayout subtitle="Administrator sign in" title="Welcome back" onSubmit={submit}>
+    <AuthLayout subtitle="Admin" title="Sign in" onSubmit={submit}>
       <Input label="Email" type="email" autoComplete="email" value={form.email} onChange={v => setForm(p => ({ ...p, email: v }))} required />
       <Input label="Password" type="password" autoComplete="current-password" value={form.password} onChange={v => setForm(p => ({ ...p, password: v }))} required />
       {error && <div className="form-error" role="alert">{error}</div>}
@@ -55,9 +55,9 @@ export default function Login() {
       )}
       <button className="btn btn-primary btn-block" disabled={submitting}>{submitting ? "Signing in..." : "Sign in"}</button>
       <div className="auth-switch">
-        Need an administrator account? <Link to={PATHS.adminRegister}>Register</Link>
+        No admin account? <Link to={PATHS.adminRegister}>Register</Link>
         <br />
-        Study hub member? <Link to={PATHS.clientLogin}>Client sign in</Link>
+        Studify member? <Link to={PATHS.clientLogin}>Client sign in</Link>
       </div>
     </AuthLayout>
   );

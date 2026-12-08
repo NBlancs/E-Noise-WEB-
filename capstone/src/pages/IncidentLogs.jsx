@@ -133,17 +133,17 @@ export default function IncidentLogs() {
   const emptyProps = trimmedSearch
     ? { icon: "ti-search", title: "No matching incidents", subtitle: `No ${activeTab.label.toLowerCase()} match "${trimmedSearch}".` }
     : {
-      violations: { icon: "ti-mood-smile", title: "No violations found", subtitle: "Confirmed violations from the sensors appear here automatically." },
-      filtered: { icon: "ti-filter", title: "Nothing to review", subtitle: "Loud events that were not a violation sound (door slams, coughs, typing...) or had no usable label appear here." },
-      dismissed: { icon: "ti-check", title: "Nothing dismissed", subtitle: "Incidents an admin reviewed and dismissed appear here." }
+      violations: { icon: "ti-mood-smile", title: "No violations yet" },
+      filtered: { icon: "ti-filter", title: "Nothing to review", subtitle: "Loud sounds that weren't violations show here." },
+      dismissed: { icon: "ti-check", title: "No dismissed incidents" }
     }[tab];
 
   return (
     <div className="page">
-      <Topbar title="Incident Logs" subtitle="Confirmed violations, filtered loud events, and dismissed incidents">
+      <Topbar title="Incident Logs" subtitle="Violations, filtered and dismissed incidents">
         <button type="button" className="btn" onClick={exportCsv}><i className="ti ti-download" /> Export CSV</button>
         <button type="button" className="btn btn-primary" onClick={() => setModal({ open: true, incident: null })} disabled={!tables.length}>
-          <i className="ti ti-plus" /> Add incident
+          <i className="ti ti-plus" /> Log incident
         </button>
       </Topbar>
 
@@ -221,7 +221,7 @@ export default function IncidentLogs() {
       <ConfirmDialog
         open={!!confirmDelete}
         title="Delete incident"
-        message={`Delete incident #${confirmDelete?.id}? Its violation (if any) is removed too. This cannot be undone.`}
+        message={`Delete incident #${confirmDelete?.id}? Any linked violation is removed too. This can't be undone.`}
         busy={deleting}
         onCancel={() => setConfirmDelete(null)}
         onConfirm={remove}

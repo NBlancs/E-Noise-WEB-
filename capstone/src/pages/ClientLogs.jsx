@@ -18,8 +18,8 @@ export default function ClientLogs() {
       fetchPage={clientApi.logs}
       columns={columns}
       rowKey={(r, i) => `${r.type}-${r.occurred_at}-${i}`}
-      emptyTitle="No activity found"
-      loadingLabel="Loading your logs..."
+      emptyTitle="No activity yet"
+      loadingLabel="Loading logs..."
       label="My activity"
     />
   );

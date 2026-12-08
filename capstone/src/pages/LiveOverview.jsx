@@ -15,6 +15,9 @@ import { formatDb, formatTime, DB_UNIT } from "../utils/formatting";
 import { rangeParams } from "../utils/dates";
 import { useToast } from "../context/ToastContext";
 import { FILTERED_STATUSES } from "../constants";
+import { useDemoEnabled, useDemoTables } from "../demo/demoMode";
+
+const NO_TABLES = [];
 
 // Live view of every table. Each WebSocket event is merged into the page
 // state (no re-fetch per reading); everything is re-fetched once a minute
@@ -50,7 +53,9 @@ export default function LiveOverview() {
     }
   });
 
-  const tables = tablesQuery.data?.tables ?? [];
+  // Demo mode (off by default) fills Tables 3-7 with sample readings.
+  const demoOn = useDemoEnabled();
+  const tables = useDemoTables(tablesQuery.data?.tables ?? NO_TABLES);
   const incidents = incidentsQuery.data?.incidents ?? [];
   const violationsToday = incidents.filter(i => i.status === "CONFIRMED").length;
   const filteredToday = incidents.filter(i => FILTERED_STATUSES.includes(i.status)).length;
@@ -86,8 +91,9 @@ export default function LiveOverview() {
   return (
     <div className="page">
       <Topbar title="Live Overview" subtitle={`Last updated ${formatTime(lastUpdated)}`}>
+        {demoOn && <span className="badge badge-demo" title="Tables 3-7 show sample readings. Tables 1-2 are live."><i className="ti ti-flask" aria-hidden="true" /> Demo data</span>}
         <MlServiceBadge status={systemStatus} />
-        <span className={`badge ${connected ? "badge-safe" : "badge-neu"}`} title={connected ? "Receiving live updates" : "Live connection down, refreshing every few seconds"}>
+        <span className={`badge ${connected ? "badge-safe" : "badge-neu"}`} title={connected ? "Live updates" : "Reconnecting. Refreshing every few seconds."}>
           <i className={`ti ${connected ? "ti-plug-connected" : "ti-refresh"}`} /> {connected ? "Live" : "Polling"}
         </span>
         <button type="button" className="btn" onClick={refresh} disabled={tablesQuery.loading}>
@@ -102,8 +108,8 @@ export default function LiveOverview() {
       </Topbar>
 
       <div className="metrics-grid metrics-grid-5">
-        <MetricCard label="Average noise now" value={avgDb != null ? formatDb(avgDb) : "--"} unit={DB_UNIT} icon="ti-chart-bar" iconClass="ico-g" />
-        <MetricCard label="Sensors online" value={tables.length ? `${online}/${tables.length}` : "--"} icon="ti-access-point" iconClass="ico-b" />
+        <MetricCard label="Average noise" value={avgDb != null ? formatDb(avgDb) : "--"} unit={DB_UNIT} icon="ti-chart-bar" iconClass="ico-g" />
+        <MetricCard label="Sensor nodes online" value={tables.length ? `${online}/${tables.length}` : "--"} icon="ti-access-point" iconClass="ico-b" />
         <MetricCard label="Violations today" value={incidentsQuery.error ? "--" : violationsToday} icon="ti-alert-triangle" iconClass="ico-r" note="Confirmed only" />
         <MetricCard label="Filtered today" value={incidentsQuery.error ? "--" : filteredToday} icon="ti-filter" iconClass="ico-a" note="Loud, but not a violation" />
         <MetricCard label="Tables in violation" value={critical} icon="ti-bulb" iconClass="ico-r" />
@@ -116,7 +122,7 @@ export default function LiveOverview() {
         isEmpty={d => !d.length}
         onRetry={tablesQuery.reload}
         loadingLabel="Loading tables..."
-        emptyProps={{ icon: "ti-table", title: "No tables configured yet", subtitle: "Add tables under Table Configuration to start monitoring." }}
+        emptyProps={{ icon: "ti-table", title: "No tables yet", subtitle: "Add one in Table Configuration." }}
       >
         {data => (
           <div className="tables-grid">

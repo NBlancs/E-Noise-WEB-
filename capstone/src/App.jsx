@@ -6,6 +6,7 @@ import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { PublicOnly } from "./components/auth/PublicOnly";
 import { AppLayout } from "./components/layout/AppLayout";
 import { LoadingState } from "./components/common/UiStates";
+import { SplashScreen } from "./components/brand/Brand";
 import { LEGACY_REDIRECTS, PATHS } from "./utils/routes";
 
 // Pages are loaded only when first opened, so the first download stays
@@ -37,6 +38,7 @@ export default function App() {
   return (
     <AuthProvider>
       <ToastProvider>
+        <SplashScreen />
         <Suspense fallback={<div className="auth-shell"><LoadingState label="Loading..." /></div>}>
           <Routes>
             {/* The client login is the first screen. Signed in already: straight to your own dashboard. */}

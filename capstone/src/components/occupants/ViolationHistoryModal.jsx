@@ -14,8 +14,8 @@ export function ViolationHistoryModal({ open, occupant, violations, loading, err
   ];
 
   return (
-    <Modal open={open} title={`Violation history: ${occupant?.full_name || ""}`} subtitle="Every violation stays on record. Strikes reset after a ban ends." onClose={onClose} wide>
-      {loading && <LoadingState label="Loading violation history..." />}
+    <Modal open={open} title={`Violation history: ${occupant?.full_name || ""}`} subtitle="Strikes reset after a ban ends." onClose={onClose} wide>
+      {loading && <LoadingState label="Loading violations..." />}
       {!loading && error && <ErrorState message={error.message} onRetry={onRetry} />}
       {!loading && !error && !violations?.length && <EmptyState icon="ti-shield-check" title="No violations on record" />}
       {!loading && !error && violations?.length > 0 && <DataTable columns={columns} rows={violations} caption="Violation history" />}

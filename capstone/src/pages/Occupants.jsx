@@ -51,7 +51,7 @@ export default function Occupants() {
 
   const assign = async tableId => {
     await occupantsApi.assign(assignModal.occupant.id, tableId);
-    showToast("Occupant assigned to table");
+    showToast("Occupant assigned");
     setAssignModal({ open: false, occupant: null });
     refresh();
   };
@@ -59,7 +59,7 @@ export default function Occupants() {
   const release = async occupant => {
     try {
       await occupantsApi.release(occupant.id);
-      showToast("Occupant released from table");
+      showToast("Occupant released");
       refresh();
     } catch (err) {
       showToast(err.message || "Could not release occupant", "error");
@@ -87,12 +87,12 @@ export default function Occupants() {
 
   return (
     <div className="page">
-      <Topbar title="Occupants" subtitle="Who sits where, and their violation record. Occupants sign up themselves on the client portal." />
+      <Topbar title="Occupants" subtitle="Seats and violation records" />
 
       <div className="card card-flush">
         <div className="card-section">
           <div className="filter-bar">
-            <Input label="Search by name or email" type="search" value={search} onChange={setSearch} placeholder="Search to avoid duplicate records" />
+            <Input label="Search" type="search" value={search} onChange={setSearch} placeholder="Name or email" />
           </div>
         </div>
         <AsyncSection
@@ -104,7 +104,7 @@ export default function Occupants() {
           loadingLabel="Loading occupants..."
           emptyProps={query
             ? { icon: "ti-search", title: "No matches", subtitle: `Nobody matches "${query}".` }
-            : { icon: "ti-users", title: "No occupants yet", subtitle: "Occupants appear here after they sign up on the client portal." }}
+            : { icon: "ti-users", title: "No occupants yet", subtitle: "They appear after signing up." }}
         >
           {data => (
             <OccupantTable
@@ -135,8 +135,8 @@ export default function Occupants() {
         open={!!confirm}
         title={confirm?.type === "lift" ? "Lift ban" : "Delete occupant"}
         message={confirm?.type === "lift"
-          ? `End ${confirm?.occupant.full_name}'s ban now? Their strikes stay at 0 and they can be assigned to a table again.`
-          : `Delete ${confirm?.occupant.full_name}? Their violation history is deleted too. This cannot be undone.`}
+          ? `End ${confirm?.occupant.full_name}'s ban now? Strikes stay at 0.`
+          : `Delete ${confirm?.occupant.full_name} and their violation history? This can't be undone.`}
         confirmLabel={confirm?.type === "lift" ? "Lift ban" : "Delete"}
         danger={confirm?.type !== "lift"}
         busy={busy}

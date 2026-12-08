@@ -34,7 +34,7 @@ export const BAN_VIOLATION_THRESHOLD = 3;
 
 // Shown next to readings. Keep in sync with NOISE_READINGS_RETENTION_DAYS
 // on the server (default 7), which deletes older readings once a day.
-export const READINGS_RETENTION_NOTE = "Raw noise readings are kept for 7 days.";
+export const READINGS_RETENTION_NOTE = "Readings are kept for 7 days.";
 
 
 export const TABLE_STATUSES = ["AVAILABLE", "OCCUPIED", "OFFLINE", "PAUSED"];

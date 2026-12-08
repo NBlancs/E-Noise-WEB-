@@ -1,15 +1,18 @@
-// Centered card used by every sign-in / registration / email-link page.
-export function AuthLayout({ subtitle, icon = "ti-wave-sine", title, intro, children, onSubmit }) {
+import { LOGO_FULL } from "../brand/Brand";
+
+// Centered card used by every sign-in / registration / email-link page:
+// a big faint E-Noise logo fills the page background around the card
+// (styles.css .auth-shell::before), and the small logo sits on top of the card.
+// subtitle: small label above the title ("Admin", "Client"...).
+// icon: optional state icon next to the title (e.g. ti-mail).
+export function AuthLayout({ subtitle, icon, title, intro, children, onSubmit }) {
   const content = (
     <>
       <div className="auth-brand">
-        <div className="sb-logo"><i className={`ti ${icon}`} aria-hidden="true" /></div>
-        <div>
-          <div className="sb-name">E-Noise</div>
-          {subtitle && <div className="sb-sub">{subtitle}</div>}
-        </div>
+        <img src={LOGO_FULL} alt="E-Noise" className="auth-logo" width="122" height="100" />
       </div>
-      {title && <h1 className="auth-title">{title}</h1>}
+      {subtitle && <div className="auth-eyebrow">{subtitle}</div>}
+      {title && <h1 className="auth-title">{icon && <i className={`ti ${icon}`} aria-hidden="true" />} {title}</h1>}
       {intro && <p className="auth-intro">{intro}</p>}
       {children}
     </>

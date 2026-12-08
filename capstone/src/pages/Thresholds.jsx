@@ -5,11 +5,12 @@ import { useTables } from "../hooks/useTables";
 import { thresholdsApi } from "../services/thresholds";
 import { useToast } from "../context/ToastContext";
 
+// Names match the live badges (QUIET / ELEVATED / LOUD / VIOLATION).
 const LED_MAPPING = [
-  { color: "var(--led-green)", name: "Safe", range: "Below the warning threshold", leds: "1-5 green LEDs" },
-  { color: "var(--led-yellow)", name: "Warning", range: "At or above the warning threshold", leds: "5 green + up to 3 yellow" },
-  { color: "var(--led-red)", name: "Excessive", range: "At or above the critical threshold", leds: "5 green + 3 yellow + 2 red" },
-  { color: "var(--danger)", name: "Violation", range: "Critical for the confirmation time AND a violation sound", leds: "All LEDs on + critical bulb blinks", danger: true }
+  { color: "var(--led-green)", name: "Quiet", range: "Below warning", leds: "1–5 green" },
+  { color: "var(--led-yellow)", name: "Elevated", range: "Warning or above", leds: "5 green + up to 3 yellow" },
+  { color: "var(--led-red)", name: "Loud", range: "Critical or above", leds: "5 green + 3 yellow + up to 2 red" },
+  { color: "var(--danger)", name: "Violation", range: "Loud for the confirmation time + violation sound", leds: "All on + critical bulb blinks", danger: true }
 ];
 
 export default function Thresholds() {
@@ -19,13 +20,13 @@ export default function Thresholds() {
 
   const save = async (tableId, payload) => {
     await thresholdsApi.update(tableId, payload);
-    showToast("Threshold settings saved");
+    showToast("Thresholds saved");
     tablesQuery.reload();
   };
 
   return (
     <div className="page">
-      <Topbar title="Thresholds" subtitle="Noise levels that switch the LEDs and create incidents, per table">
+      <Topbar title="Thresholds" subtitle="LED and incident levels per table">
         <button type="button" className="btn" onClick={tablesQuery.reload}><i className="ti ti-refresh" /> Refresh</button>
       </Topbar>
 
@@ -35,7 +36,7 @@ export default function Thresholds() {
         data={tables}
         isEmpty={d => !d.length}
         onRetry={tablesQuery.reload}
-        emptyProps={{ icon: "ti-table", title: "No tables configured yet", subtitle: "Add tables under Table Configuration first." }}
+        emptyProps={{ icon: "ti-table", title: "No tables yet", subtitle: "Add one in Table Configuration." }}
       >
         {data => (
           <div className="auto-grid">

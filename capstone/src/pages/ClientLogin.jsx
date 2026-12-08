@@ -43,13 +43,13 @@ export default function ClientLogin() {
   };
 
   return (
-    <AuthLayout subtitle="Client sign in" title="Sign in to your account" onSubmit={submit}>
+    <AuthLayout subtitle="Client" title="Sign in" onSubmit={submit}>
       <Input label="Email" type="email" autoComplete="email" value={form.email} onChange={email => setForm(p => ({ ...p, email }))} required />
       <Input label="Password" type="password" autoComplete="current-password" value={form.password} onChange={password => setForm(p => ({ ...p, password }))} required />
       {error && <div className="form-error" role="alert">{error}</div>}
       {showSetupHelp && (
         <div className="alert alert-info">
-          No password yet? Finish setup from the email we sent you.{" "}
+          No password yet? Use the setup email we sent.{" "}
           <button type="button" className="link-btn" onClick={resend} disabled={!isValidEmail(form.email) || resendState === "sending" || resendState === "sent"}>
             {resendState === "sending" ? "Sending..." : resendState === "sent" ? "Email sent if setup is pending" : resendState === "error" ? "Try again" : "Resend setup email"}
           </button>
@@ -57,10 +57,10 @@ export default function ClientLogin() {
       )}
       <button className="btn btn-primary btn-block" disabled={submitting}>{submitting ? "Signing in..." : "Sign in"}</button>
       <div className="auth-switch">
-        New here? <Link to={PATHS.clientRegister}>Create an account</Link>
+        New here? <Link to={PATHS.clientRegister}>Create account</Link>
       </div>
       <div className="auth-admin-link">
-        <Link to={PATHS.adminLogin}>Admin login</Link>
+        <Link to={PATHS.adminLogin}>Admin sign in</Link>
       </div>
     </AuthLayout>
   );

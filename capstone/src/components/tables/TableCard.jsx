@@ -6,6 +6,8 @@ import { secondsSince, useTick } from "../../hooks/useTick";
 import { formatDateTime, formatDb, formatTimeAgo, levelLabel, tableLabel, DB_UNIT } from "../../utils/formatting";
 import { STALE_AFTER_SECONDS } from "../../constants";
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 export const STATUS_BADGE = { SAFE: "badge-safe", WARNING: "badge-warn", CRITICAL: "badge-crit" };
 
 // One table on the Live Overview page.
@@ -25,7 +27,10 @@ export function TableCard({ table }) {
       <div className="zone-hdr">
         <div>
           <div className="zone-name">{tableLabel(table)}</div>
-          <div className="zone-node">{table.sensor_node_id}</div>
+          <div className="zone-node">
+            {table.sensor_node_id}
+            {table.demo && <span className="badge badge-demo badge-xs">Demo data</span>}
+          </div>
         </div>
         <div className="row-inline">
           {violation && <span className="badge badge-crit"><i className="ti ti-alert-octagon" aria-hidden="true" /> VIOLATION</span>}
@@ -39,10 +44,10 @@ export function TableCard({ table }) {
         <div className={`db-val ${loud ? "crit-col" : ""} ${stale ? "is-stale" : ""}`}>{formatDb(table.current_db)}</div>
         <div className="db-lbl">
           {!table.is_online
-            ? `${DB_UNIT} last reading - last seen ${formatTimeAgo(table.sensor_status?.last_seen)}`
+            ? `${DB_UNIT} · last seen ${formatTimeAgo(table.sensor_status?.last_seen)}`
             : stale
-              ? `${DB_UNIT} - no data for ${silentFor}s`
-              : `${DB_UNIT} live`}
+              ? `${DB_UNIT} · no data for ${silentFor} s`
+              : `${DB_UNIT} · live`}
         </div>
       </div>
 
@@ -56,8 +61,8 @@ export function TableCard({ table }) {
       <ClassificationChip classification={table.classification} confidence={table.confidence} critical={loud} />
 
       <div className="table-card-footer">
-        <span>{table.occupant ? `Occupant: ${table.occupant.full_name}` : "No occupant"}</span>
-        <span className={table.violation_count > 0 ? "alert-text" : ""}>{table.violation_count ?? 0} violation(s)</span>
+        <span>{table.occupant ? table.occupant.full_name : "No occupant"}</span>
+        <span className={table.violation_count > 0 ? "alert-text" : ""}>{plural(table.violation_count ?? 0, "violation")}</span>
       </div>
       {table.last_incident_at && <div className="table-card-footer muted">Last incident: {formatDateTime(table.last_incident_at)}</div>}
     </Link>

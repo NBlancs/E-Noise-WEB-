@@ -31,14 +31,14 @@ export function ConfirmViolationModal({ incident, onClose, onConfirm }) {
   };
 
   return (
-    <Modal open={Boolean(incident)} title={incident ? `Confirm incident #${incident.id} as a violation` : ""} subtitle="This counts as a strike for the table's occupant" onClose={onClose}>
+    <Modal open={Boolean(incident)} title={incident ? `Confirm incident #${incident.id} as a violation` : ""} subtitle="Adds a strike for the occupant" onClose={onClose}>
       {incident && (
         <form onSubmit={submit} noValidate>
           <p className="modal-text">
-            {tableLabel(incident.table)}, {formatDateTime(incident.occurred_at)}. Filtered because: {FILTER_REASON_LABELS[incident.filter_reason] || incident.filter_reason || "unknown"}.
+            {tableLabel(incident.table)}, {formatDateTime(incident.occurred_at)}. Reason: {FILTER_REASON_LABELS[incident.filter_reason] || incident.filter_reason || "unknown"}.
             {incident.top_class && <> Heard as <strong>{incident.top_class}</strong>{incident.confidence != null && <> ({formatPercent(incident.confidence)}% confidence)</>}.</>}
           </p>
-          <Select label="Violation category" value={category} onChange={setCategory} options={VIOLATION_CATEGORIES} hint="Use General Noise when the sound is unclear." />
+          <Select label="Violation category" value={category} onChange={setCategory} options={VIOLATION_CATEGORIES} hint="Unclear sound? Use General Noise." />
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="form-actions">
             <button type="button" className="btn" onClick={onClose}>Cancel</button>

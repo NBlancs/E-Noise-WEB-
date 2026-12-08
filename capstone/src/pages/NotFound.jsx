@@ -10,8 +10,8 @@ export default function NotFound() {
       <EmptyState
         icon="ti-map-question"
         title="Page not found"
-        subtitle="The link may be old or mistyped."
-        action={<Link className="btn btn-primary" to={home}>Go to the home page</Link>}
+        subtitle="Check the link and try again."
+        action={<Link className="btn btn-primary" to={home}>Go home</Link>}
       />
     </main>
   );

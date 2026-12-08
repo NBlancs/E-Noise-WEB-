@@ -13,7 +13,7 @@ export function LedArray({ ledState, large = false, stale = false }) {
   const label = `LEDs: ${state.green} green, ${state.yellow} yellow, ${state.red} red${state.critical ? ", critical on (violation)" : ""}${stale ? " (no recent data)" : ""}`;
 
   return (
-    <div className={`led-array ${large ? "large" : ""} ${stale ? "is-stale" : ""}`} role="img" aria-label={label} title="LED state reported by the backend">
+    <div className={`led-array ${large ? "large" : ""} ${stale ? "is-stale" : ""}`} role="img" aria-label={label} title="LED state">
       <div className="led-row">{row(LED_CONFIG.green, state.green, "g")}</div>
       <div className="led-row">{row(LED_CONFIG.yellow, state.yellow, "y")}</div>
       <div className="led-row">{row(LED_CONFIG.red, state.red, "r")}</div>

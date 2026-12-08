@@ -8,6 +8,7 @@ import { tablesApi } from "../services/tables";
 import { calibrationIssue, duplicateTableIssue, sensorNodeIssue, tableNumberIssue } from "../utils/validation";
 import { TABLE_STATUSES } from "../constants";
 import { useToast } from "../context/ToastContext";
+import { setDemoEnabled, useDemoEnabled } from "../demo/demoMode";
 
 const NEW_TABLE = { table_number: "", sensor_node_id: "", description: "" };
 
@@ -75,16 +76,36 @@ function TableEditor({ table, tables, onSaved, onDelete }) {
       <Input label="Description" value={form.description} onChange={update("description")} error={errors.description} maxLength={500} />
       <Select label="Status" value={form.status} onChange={update("status")} options={TABLE_STATUSES} />
       <div className="form-row">
-        <Input label="Offset (dB, added to the estimate)" type="number" step="0.01" value={form.calibration_offset_db} onChange={update("calibration_offset_db")} error={errors.calibration_offset_db}
-          hint="Quick tuning against a phone sound-meter app (DEFENSE_CHECKLIST.md). 0 = no offset. Readings stay estimates." />
+        <Input label="Offset (dB)" type="number" step="0.01" value={form.calibration_offset_db} onChange={update("calibration_offset_db")} error={errors.calibration_offset_db}
+          hint="0 = no offset." />
         <Input label="Calibration gain" type="number" step="0.001" value={form.calibration_gain} onChange={update("calibration_gain")} error={errors.calibration_gain}
-          hint="1 unless the calibration asked for gain + offset." />
+          hint="1 = no change." />
       </div>
       <div className="form-actions">
         <button type="button" className="btn btn-danger" onClick={() => onDelete(table)}><i className="ti ti-trash" /> Delete</button>
         <button className="btn btn-primary" disabled={saving}><i className="ti ti-device-floppy" /> {saving ? "Saving..." : "Save"}</button>
       </div>
     </form>
+  );
+}
+
+// Demo mode switch (this browser only; nothing is sent to the server).
+function DemoModeCard() {
+  const enabled = useDemoEnabled();
+  return (
+    <section className="card">
+      <div className="row-between">
+        <div>
+          <h2 className="card-title">Demo data</h2>
+          <div className="card-sub">Sample readings for Tables 3–7, this browser only. Never saved. Tables 1–2 stay live.</div>
+        </div>
+        <label className="switch">
+          <input type="checkbox" role="switch" checked={enabled} onChange={e => setDemoEnabled(e.target.checked)} />
+          <span className="switch-track" aria-hidden="true" />
+          <span className="switch-label">{enabled ? "On" : "Off"}</span>
+        </label>
+      </div>
+    </section>
   );
 }
 
@@ -132,13 +153,15 @@ export default function TableConfiguration() {
 
   return (
     <div className="page">
-      <Topbar title="Table Configuration" subtitle="Add, edit and remove tables and their sensor nodes" />
+      <Topbar title="Table Configuration" subtitle="Tables and sensor nodes" />
+
+      <DemoModeCard />
 
       <form className="card" onSubmit={create} noValidate>
         <div className="card-header">
           <div>
             <h2 className="card-title">Add a table</h2>
-            <div className="card-sub">The sensor node ID must match NODE_ID in the ESP32 firmware.</div>
+            <div className="card-sub">Sensor node ID must match the node's firmware.</div>
           </div>
         </div>
         <div className="form-row">
@@ -158,7 +181,7 @@ export default function TableConfiguration() {
         data={tables}
         isEmpty={d => !d.length}
         onRetry={tablesQuery.reload}
-        emptyProps={{ icon: "ti-table", title: "No tables yet", subtitle: "Use the form above to add the first table." }}
+        emptyProps={{ icon: "ti-table", title: "No tables yet", subtitle: "Add one above." }}
       >
         {data => (
           <div className="auto-grid">

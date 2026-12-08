@@ -36,7 +36,7 @@ export default function Analytics() {
 
   return (
     <div className="page">
-      <Topbar title="Analytics" subtitle={`Noise and incidents over time. ${READINGS_RETENTION_NOTE}`}>
+      <Topbar title="Analytics" subtitle="Noise and incidents over time">
         <Select label="Period" value={range} onChange={setRange} options={RANGES} />
         <button type="button" className="btn" onClick={exportReadings}><i className="ti ti-download" /> Export readings</button>
       </Topbar>
@@ -89,7 +89,10 @@ export default function Analytics() {
 
       <section className="card">
         <div className="card-header">
-          <h2 className="card-title">Average noise per table</h2>
+          <div>
+            <h2 className="card-title">Average noise per table</h2>
+            <div className="card-sub">{READINGS_RETENTION_NOTE}</div>
+          </div>
           {trends.data && <span className="badge badge-neu">{trends.data.bucket === "day" ? "Daily averages" : "Hourly averages"}</span>}
         </div>
         <AsyncSection

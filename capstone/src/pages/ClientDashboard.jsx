@@ -14,7 +14,7 @@ const recentColumns = [
 ];
 
 function StandingCard({ query }) {
-  if (query.loading && !query.data) return <section className="card"><LoadingState label="Loading your standing..." /></section>;
+  if (query.loading && !query.data) return <section className="card"><LoadingState label="Loading..." /></section>;
   if (query.error) return <section className="card"><ErrorState message={query.error.message} onRetry={query.reload} /></section>;
   const { current_violation_count: strikes, is_banned: banned, ban_until: banUntil } = query.data;
   return (
@@ -25,7 +25,7 @@ function StandingCard({ query }) {
         <div className="strike-meter" role="progressbar" aria-label="Current strikes" aria-valuemin={0} aria-valuemax={BAN_VIOLATION_THRESHOLD} aria-valuenow={strikes}>
           {Array.from({ length: BAN_VIOLATION_THRESHOLD }, (_, i) => <span key={i} className={i < strikes ? "is-filled" : ""} />)}
         </div>
-        <p className="muted-small">{BAN_VIOLATION_THRESHOLD} confirmed strikes lead to a one-week ban. Strikes start again from 0 after a ban.</p>
+        <p className="muted-small">{BAN_VIOLATION_THRESHOLD} strikes = one-week ban. Resets after a ban.</p>
       </section>
       <section className="card">
         <div className="m-label">Ban status</div>
@@ -53,7 +53,7 @@ function RecentPanel({ title, to, query }) {
         data={query.data}
         isEmpty={d => !d.items.length}
         onRetry={query.reload}
-        emptyProps={{ icon: "ti-mood-smile", title: "Nothing yet" }}
+        emptyProps={{ icon: "ti-mood-smile", title: title === "Recent violations" ? "No violations yet" : "No activity yet" }}
       >
         {data => <DataTable columns={recentColumns} rows={data.items} rowKey={(r, i) => i} caption={title} />}
       </AsyncSection>

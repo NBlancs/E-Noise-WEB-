@@ -40,14 +40,14 @@ export default function ClientRegister() {
 
   if (done) {
     return (
-      <AuthLayout subtitle="Client registration" icon="ti-mail" title="Check your email" intro="If this address can receive email, we sent a link to confirm it and choose your password.">
+      <AuthLayout subtitle="Client" icon="ti-mail" title="Check your email" intro="We sent a link to set your password.">
         <Link className="btn btn-primary btn-block" to="/">Go to sign in</Link>
       </AuthLayout>
     );
   }
 
   return (
-    <AuthLayout subtitle="Client registration" title="Create your account" intro="We'll email you a link to confirm your address and choose a password." onSubmit={submit}>
+    <AuthLayout subtitle="Client" title="Create account" intro="We'll email you a link to set your password." onSubmit={submit}>
       <Input label="Full name" autoComplete="name" value={form.full_name} onChange={update("full_name")} error={errors.full_name} required />
       <Input label="Email" type="email" autoComplete="email" value={form.email} onChange={update("email")} error={errors.email} required />
       <Input label="Contact number (optional)" type="tel" autoComplete="tel" value={form.contact} onChange={update("contact")} error={errors.contact} />
@@ -67,7 +67,7 @@ export default function ClientRegister() {
         <span>I have read and agree to the notice above.</span>
       </label>
       {error && <div className="form-error" role="alert">{error}</div>}
-      <button className="btn btn-primary btn-block" disabled={submitting || !consent}>{submitting ? "Sending setup link..." : "Continue"}</button>
+      <button className="btn btn-primary btn-block" disabled={submitting || !consent}>{submitting ? "Sending..." : "Continue"}</button>
       <div className="auth-switch">Already have an account? <Link to="/">Sign in</Link></div>
     </AuthLayout>
   );
