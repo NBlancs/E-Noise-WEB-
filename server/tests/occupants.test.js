@@ -25,9 +25,9 @@ test("admins can't create occupants; search, update, delete still work", async (
   const wildcard = await api().get("/api/occupants?q=%25").set(auth);
   assert.equal(wildcard.body.occupants.length, 0, "% is searched literally");
 
-  const updated = await api().put(`/api/occupants/${o.id}`).set(auth).send({ full_name: "Rosa D.", contact: "0917" });
+  const updated = await api().put(`/api/occupants/${o.id}`).set(auth).send({ full_name: "Rosa D.", contact: "+639171234567" });
   assert.equal(updated.body.occupant.full_name, "Rosa D.");
-  assert.equal(updated.body.occupant.contact, "0917");
+  assert.equal(updated.body.occupant.contact, "+639171234567");
   assert.equal(updated.body.occupant.email, "rosa@example.com");
   const sameEmail = await api().put(`/api/occupants/${o.id}`).set(auth).send({ full_name: "Rosa", email: "ROSA@example.com" });
   assert.equal(sameEmail.status, 200, "sending the unchanged email is fine");

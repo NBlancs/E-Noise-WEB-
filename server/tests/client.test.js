@@ -71,9 +71,9 @@ test("profile update and password change", async () => {
   assert.equal(profile.body.client.email, "p@test.local");
 
   assert.equal((await api().patch("/api/client/profile").set(bearer(c.token)).send({ full_name: "" })).status, 400);
-  const updated = await api().patch("/api/client/profile").set(bearer(c.token)).send({ full_name: "Paula", contact: "0917" });
+  const updated = await api().patch("/api/client/profile").set(bearer(c.token)).send({ full_name: "Paula", contact: "+63 917-123-4567" });
   assert.equal(updated.body.client.full_name, "Paula");
-  assert.equal(updated.body.client.contact, "0917");
+  assert.equal(updated.body.client.contact, "+639171234567", "spaces and dashes are dropped");
 
   assert.equal((await api().post("/api/client/change-password").set(bearer(c.token)).send({ current_password: "bad", new_password: "Password999" })).status, 400);
   assert.equal((await api().post("/api/client/change-password").set(bearer(c.token)).send({ current_password: "Password123", new_password: "Password123" })).status, 400);
@@ -123,4 +123,23 @@ test("registration needs consent, and records when it was given", async () => {
   assert.equal((await api().get(`/api/occupants/${legacy.id}`).set(admin)).body.occupant.consented_at, null);
   const id = (await query("SELECT id FROM occupants WHERE email = 'consent@example.com'")).rows[0].id;
   assert.ok((await api().get(`/api/occupants/${id}`).set(admin)).body.occupant.consented_at);
+});
+
+test("contact number must be +63 followed by exactly 10 digits", async () => {
+  for (const contact of ["09171234567", "+63917123456", "+6391712345678", "+63 917 123 456a", "9171234567", "+1 917 123 4567"]) {
+    const res = await api().post("/api/client/register").send({ full_name: "Ana", email: "ana@example.com", contact, consent: true });
+    assert.equal(res.status, 400, `${contact} is refused`);
+    assert.match(res.body.error, /\+63 followed by 10 digits/);
+  }
+  assert.equal((await api().post("/api/client/register").send({ full_name: "Ana", email: "ana@example.com", contact: "+63 917 123 4567", consent: true })).status, 201);
+  assert.equal((await query("SELECT contact FROM occupants WHERE email = $1", ["ana@example.com"])).rows[0].contact, "+639171234567");
+  assert.equal((await api().post("/api/client/register").send({ full_name: "Ben", email: "ben@example.com", consent: true })).status, 201, "still optional");
+
+  // A number saved before this rule can be sent back unchanged (so the name can still be edited), but not changed to another bad one.
+  const c = await createOccupant({ email: "old@example.com", password: "Password123" });
+  await query("UPDATE occupants SET contact = $2 WHERE id = $1", [c.id, "0917-OLD"]);
+  assert.equal((await api().patch("/api/client/profile").set(bearer(c.token)).send({ full_name: "Old Number", contact: "0917-OLD" })).status, 200);
+  assert.equal((await api().patch("/api/client/profile").set(bearer(c.token)).send({ full_name: "Old Number", contact: "0918-NEW" })).status, 400);
+  const cleared = await api().patch("/api/client/profile").set(bearer(c.token)).send({ full_name: "Old Number", contact: "" });
+  assert.equal(cleared.body.client.contact, "");
 });

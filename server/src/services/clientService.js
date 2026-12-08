@@ -32,7 +32,7 @@ function isExpired(client) {
 export async function register(body = {}) {
   const email = check.email(body.email);
   const full_name = check.text(body.full_name, "Full name", { max: 100 });
-  const contact = check.optionalText(body.contact, "Contact", { max: 100 });
+  const contact = check.phContact(body.contact);
   if (body.consent !== true) throw badRequest("Please read the notice and tick the box to agree before creating an account.");
   const generic = { message: "If this address can receive a setup email, instructions have been sent." };
 
@@ -105,7 +105,7 @@ export async function updateProfile(id, body = {}) {
   const current = await clientsModel.findById(id);
   if (!current) throw notFound("Client profile not found.");
   const full_name = body.full_name === undefined ? current.full_name : check.text(body.full_name, "Name", { max: 100 });
-  const contact = body.contact === undefined ? (current.contact || "") : check.optionalText(body.contact, "Contact", { max: 100 });
+  const contact = body.contact === undefined ? (current.contact || "") : check.phContact(body.contact, "Contact number", { current: current.contact });
   return clientsModel.publicClient(await clientsModel.update(id, { full_name, contact }));
 }
 

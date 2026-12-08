@@ -53,7 +53,7 @@ export async function getOccupant(id) {
 export async function updateOccupant(id, body = {}) {
   const occupant = await findOrFail(id);
   const full_name = body.full_name === undefined ? undefined : check.text(body.full_name, "Full name", { max: 100 });
-  const contact = body.contact === undefined ? undefined : check.optionalText(body.contact, "Contact", { max: 100 });
+  const contact = body.contact === undefined ? undefined : check.phContact(body.contact, "Contact number", { current: occupant.contact });
 
   // The email is the occupant's login; only they can change it.
   if (body.email !== undefined && String(body.email ?? "").trim().toLowerCase() !== String(occupant.email ?? "").toLowerCase()) {
