@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { DB_UNIT } from "../../utils/formatting";
 
 // Shared form controls. Each one has a label linked to the input (good for
@@ -15,19 +15,41 @@ function Field({ id, label, hint, error, children }) {
   );
 }
 
+// A password field gets an eye button to show or hide what was typed.
 export function Input({ label, hint, error, onChange, type = "text", ...props }) {
   const id = useId();
+  const [shown, setShown] = useState(false);
+  const isPassword = type === "password";
+  const input = (
+    <input
+      id={id}
+      className="form-input"
+      type={isPassword && shown ? "text" : type}
+      aria-invalid={error ? "true" : undefined}
+      aria-describedby={error ? `${id}-error` : undefined}
+      onChange={e => onChange(e.target.value)}
+      {...props}
+    />
+  );
   return (
     <Field id={id} label={label} hint={hint} error={error}>
-      <input
-        id={id}
-        className="form-input"
-        type={type}
-        aria-invalid={error ? "true" : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
-        onChange={e => onChange(e.target.value)}
-        {...props}
-      />
+      {isPassword ? (
+        <div className="password-field">
+          {input}
+          <button
+            type="button"
+            className="password-toggle"
+            onClick={() => setShown(s => !s)}
+            aria-label={shown ? "Hide password" : "Show password"}
+            aria-pressed={shown}
+            aria-controls={id}
+            title={shown ? "Hide password" : "Show password"}
+            disabled={props.disabled}
+          >
+            <i className={`ti ${shown ? "ti-eye-off" : "ti-eye"}`} aria-hidden="true" />
+          </button>
+        </div>
+      ) : input}
     </Field>
   );
 }
