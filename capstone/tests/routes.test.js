@@ -24,6 +24,16 @@ test("old addresses and email links still land on the right page", () => {
   // The server builds these links (authService.js, clientService.js); the website must have both pages.
   assert.equal(PATHS.adminVerifyEmail, "/admin/verify-email");
   assert.equal(PATHS.clientSetPassword, "/client/set-password");
+  // Reset links built by passwordRecoveryService.js.
+  assert.equal(PATHS.adminResetPassword, "/admin/reset-password");
+  assert.equal(PATHS.clientResetPassword, "/client/reset-password");
+});
+
+test("after signing in, a password reset page is never the destination", () => {
+  for (const page of [PATHS.clientForgotPassword, PATHS.clientResetPassword, PATHS.adminForgotPassword, PATHS.adminResetPassword]) {
+    assert.equal(afterLogin("client", page), "/client/dashboard");
+    assert.equal(afterLogin("admin", page), "/overview");
+  }
 });
 
 test("admin pages reject clients and client pages reject admins, also for a typed URL", () => {

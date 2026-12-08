@@ -43,7 +43,7 @@ export default function ClientLayout() {
               </NavLink>
             ))}
           </nav>
-          <button type="button" className="btn btn-sm" onClick={signOut}><i className="ti ti-logout" /> Sign out</button>
+          <button type="button" className="btn btn-sm btn-danger" onClick={signOut}><i className="ti ti-logout" /> Sign out</button>
         </div>
       </header>
       <main className="client-main page">

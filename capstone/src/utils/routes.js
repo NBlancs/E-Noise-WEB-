@@ -9,10 +9,14 @@ export const PATHS = {
   clientLogin: "/",
   clientRegister: "/client/register",
   clientSetPassword: "/client/set-password",
+  clientForgotPassword: "/client/forgot-password",
+  clientResetPassword: "/client/reset-password",
   clientHome: "/client/dashboard",
   adminLogin: "/admin/login",
   adminRegister: "/admin/register",
   adminVerifyEmail: "/admin/verify-email",
+  adminForgotPassword: "/admin/forgot-password",
+  adminResetPassword: "/admin/reset-password",
   adminHome: "/overview"
 };
 
@@ -42,6 +46,7 @@ export function isClientPath(pathname = "") {
 
 const SIGN_IN_PAGES = new Set([
   PATHS.clientLogin, PATHS.clientRegister, PATHS.clientSetPassword, PATHS.adminLogin, PATHS.adminRegister, PATHS.adminVerifyEmail,
+  PATHS.clientForgotPassword, PATHS.clientResetPassword, PATHS.adminForgotPassword, PATHS.adminResetPassword,
   ...Object.keys(LEGACY_REDIRECTS)
 ]);
 

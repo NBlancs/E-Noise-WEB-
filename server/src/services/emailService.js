@@ -86,3 +86,36 @@ export async function sendVerificationEmail({ to, verifyUrl, clientSetup = false
 
   await sendEmail({ to, subject, html, text });
 }
+
+export async function sendPasswordResetEmail({ to, resetUrl, minutes }) {
+  const subject = "Reset your Project E-Noise password";
+  const intro = "Someone asked to reset the password of your Project E-Noise account. Click the link below to choose a new password.";
+  const outro = "If you didn't ask for this, ignore this email. Your password stays the same.";
+  const url = escapeHtml(resetUrl);
+
+  const html = `
+    <p>Hello,</p>
+    <p>${escapeHtml(intro)}</p>
+    <p><a href="${url}">Choose a new password</a> (link expires in ${minutes} minutes and works once)</p>
+    <p>If the link doesn't work, copy and paste this address into your browser:<br>${url}</p>
+    <p>${escapeHtml(outro)}</p>`;
+  const text = `${intro}\n\n  Link: ${resetUrl}\n\nThe link expires in ${minutes} minutes and works once.\n\n${outro}`;
+
+  await sendEmail({ to, subject, html, text });
+}
+
+export async function sendPasswordChangeCodeEmail({ to, code, minutes }) {
+  const subject = "Your Project E-Noise verification code";
+  const intro = "Enter this code to confirm your password change:";
+  const outro = "If you didn't try to change your password, someone may know it. Sign in and change it, or use \"Forgot password\" on the sign-in page.";
+
+  const html = `
+    <p>Hello,</p>
+    <p>${escapeHtml(intro)}</p>
+    <p style="font-size:26px;font-weight:700;letter-spacing:6px">${escapeHtml(code)}</p>
+    <p>The code expires in ${minutes} minutes.</p>
+    <p>${escapeHtml(outro)}</p>`;
+  const text = `${intro}\n\n  ${code}\n\nThe code expires in ${minutes} minutes.\n\n${outro}`;
+
+  await sendEmail({ to, subject, html, text });
+}

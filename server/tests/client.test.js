@@ -77,7 +77,9 @@ test("profile update and password change", async () => {
 
   assert.equal((await api().post("/api/client/change-password").set(bearer(c.token)).send({ current_password: "bad", new_password: "Password999" })).status, 400);
   assert.equal((await api().post("/api/client/change-password").set(bearer(c.token)).send({ current_password: "Password123", new_password: "Password123" })).status, 400);
-  assert.equal((await api().post("/api/client/change-password").set(bearer(c.token)).send({ current_password: "Password123", new_password: "Password999" })).status, 200);
+  assert.equal((await api().post("/api/client/change-password/code").set(bearer(c.token)).send({ current_password: "Password123", new_password: "Password999" })).status, 200);
+  const code = /\b(\d{6})\b/.exec(testOutbox.at(-1).text)[1];
+  assert.equal((await api().post("/api/client/change-password").set(bearer(c.token)).send({ current_password: "Password123", new_password: "Password999", code })).status, 200);
   assert.equal((await api().post("/api/client/login").send({ email: "p@test.local", password: "Password999" })).status, 200);
 });
 

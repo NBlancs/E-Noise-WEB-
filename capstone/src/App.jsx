@@ -27,6 +27,8 @@ const AdminProfile = lazy(() => import("./pages/AdminProfile"));
 const ClientLogin = lazy(() => import("./pages/ClientLogin"));
 const ClientRegister = lazy(() => import("./pages/ClientRegister"));
 const ClientSetPassword = lazy(() => import("./pages/ClientSetPassword"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const ClientLayout = lazy(() => import("./components/layout/ClientLayout"));
 const ClientDashboard = lazy(() => import("./pages/ClientDashboard"));
 const ClientLogs = lazy(() => import("./pages/ClientLogs"));
@@ -48,6 +50,10 @@ export default function App() {
             <Route path={PATHS.adminLogin} element={<PublicOnly><Login /></PublicOnly>} />
             <Route path={PATHS.adminRegister} element={<PublicOnly><Register /></PublicOnly>} />
             <Route path={PATHS.adminVerifyEmail} element={<VerifyEmail />} />
+            <Route path={PATHS.clientForgotPassword} element={<PublicOnly><ForgotPassword role="client" /></PublicOnly>} />
+            <Route path={PATHS.adminForgotPassword} element={<PublicOnly><ForgotPassword role="admin" /></PublicOnly>} />
+            <Route path={PATHS.clientResetPassword} element={<ResetPassword role="client" />} />
+            <Route path={PATHS.adminResetPassword} element={<ResetPassword role="admin" />} />
             {/* Old addresses and email links keep working (the ?token= is kept). */}
             {Object.entries(LEGACY_REDIRECTS).map(([from, to]) => (
               <Route key={from} path={from} element={<RedirectWithSearch to={to} />} />

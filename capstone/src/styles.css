@@ -348,12 +348,12 @@ h1, h2, h3 { font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
 /* One big faint logo on the page background around the card (the card itself is plain). */
 .auth-shell::before {
   content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
-  background: url("/logo/enoise-logo-transparent.svg") center / min(1100px, 92vw, 118vh) auto no-repeat; opacity: 0.09;
+  background: url("/logo/enoise-logo-transparent.svg") center / min(1100px, 92vw, 118vh) auto no-repeat; opacity: 0.16;
 }
 .auth-shell > * { position: relative; z-index: 1; }
 @media (max-width: 640px) {
   /* Phones: the card fills the middle, so the logo sits in the free space above it. */
-  .auth-shell::before { background-size: 92vw auto; background-position: center 2%; opacity: 0.1; }
+  .auth-shell::before { background-size: 92vw auto; background-position: center 2%; opacity: 0.17; }
 }
 .auth-brand { display: flex; justify-content: center; margin-bottom: var(--space-4); }
 .auth-logo { width: 122px; height: auto; display: block; }
@@ -370,6 +370,8 @@ h1, h2, h3 { font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
 .consent-check input { margin-top: 3px; }
 .auth-switch { margin-top: var(--space-5); text-align: center; font-size: var(--text-sm); color: var(--text-muted); }
 .auth-switch a { font-weight: 600; }
+.auth-forgot { margin: calc(var(--space-2) * -1) 0 var(--space-4); text-align: right; font-size: var(--text-sm); }
+.auth-forgot a { font-weight: 600; }
 .auth-note { margin-top: var(--space-3); font-size: var(--text-sm); color: var(--text-muted); }
 .auth-admin-link { margin-top: var(--space-3); text-align: center; font-size: var(--text-xs); }
 .auth-admin-link a { color: var(--text-faint); }
@@ -505,18 +507,18 @@ h1, h2, h3 { font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
 .switch input:focus-visible + .switch-track { box-shadow: var(--focus-ring); }
 .switch-label { min-width: 24px; }
 
-/* Opening animation (first visit per browser session) */
+/* Opening animation (every time the site is opened or reloaded) */
 .splash {
   position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--brand-olive);
-  transition: opacity 0.4s ease;
+  transition: opacity 0.45s ease;
 }
 .splash.is-leaving { opacity: 0; pointer-events: none; }
-.splash-logo { width: min(66vw, 360px); height: auto; overflow: visible; animation: splash-in 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.splash-lid { fill: var(--brand-green); transform-box: fill-box; transform-origin: center top; transform: scaleY(0); animation: splash-blink 0.32s ease-in-out 0.62s both; }
-.splash-ring { stroke-width: 14; opacity: 0; animation: splash-ring 0.5s ease-out both; }
-.splash-ring.r1 { animation-delay: 0.7s; }
-.splash-ring.r2 { animation-delay: 0.86s; }
-.splash-ring.r3 { animation-delay: 1.02s; }
+.splash-logo { width: min(66vw, 360px); height: auto; overflow: visible; animation: splash-in 0.75s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.splash-lid { fill: var(--brand-green); transform-box: fill-box; transform-origin: center top; transform: scaleY(0); animation: splash-blink 0.42s ease-in-out 0.85s both; }
+.splash-ring { stroke-width: 14; opacity: 0; animation: splash-ring 0.7s ease-out both; }
+.splash-ring.r1 { animation-delay: 1.15s; }
+.splash-ring.r2 { animation-delay: 1.37s; }
+.splash-ring.r3 { animation-delay: 1.59s; }
 @keyframes splash-in { from { opacity: 0; transform: scale(0.86); } to { opacity: 1; transform: scale(1); } }
 @keyframes splash-blink { 0%, 100% { transform: scaleY(0); } 45%, 55% { transform: scaleY(1); } }
 @keyframes splash-ring { 0% { opacity: 0; stroke-width: 14; } 40% { opacity: 1; stroke-width: 30; } 100% { opacity: 0; stroke-width: 14; } }

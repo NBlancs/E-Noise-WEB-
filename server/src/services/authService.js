@@ -90,16 +90,3 @@ export async function updateAdminProfile(id, body = {}) {
   const full_name = check.text(body.full_name, "Name", { max: 100 });
   return publicAdmin(await adminsModel.updateProfile(id, full_name));
 }
-
-export async function changeAdminPassword(id, body = {}) {
-  const admin = await adminsModel.findById(id);
-  if (!admin || !await checkPassword(body.current_password, admin.password_hash)) {
-    throw badRequest("Current password is incorrect.");
-  }
-  const newPassword = check.password(body.new_password, "New password");
-  if (newPassword === body.current_password) throw badRequest("New password must differ from the current password.");
-  await adminsModel.updatePassword(id, await hashPassword(newPassword));
-  // Sign out every other session of this admin; this one gets a new token.
-  const version = await adminsModel.bumpTokenVersion(id);
-  return { message: "Password updated. Other devices were signed out.", token: signSession(id, "admin", { version }) };
-}

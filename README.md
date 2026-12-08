@@ -82,7 +82,7 @@ npm run db:seed:tables
 
 The table seed creates tables 1–7 as `NODE-001` through `NODE-007`, labeled for Studify's second floor. It does not create accounts or sample activity. `npm run db:seed` is a separate demo-data seed; avoid using it when you do not want demo records.
 
-Apply numbered migrations 001–021 in order before starting the current API. The migrator skips entries already recorded. Migration 019 supports late labels, 020 adds retry-safe persistence keys, and 021 adds LED configuration revisions and acknowledgments. [Deployment checklist](DEPLOY_CHECKLIST.md)
+Apply numbered migrations 001–023 in order before starting the current API. The migrator skips entries already recorded. Migration 019 supports late labels, 020 adds retry-safe persistence keys, 021 adds LED configuration revisions and acknowledgments, and 023 adds password reset links and change-password codes. [Deployment checklist](DEPLOY_CHECKLIST.md)
 
 ### 2. Backend
 
@@ -145,7 +145,7 @@ Variable names only are listed here; do not put real credentials in this README.
 
 - Express API, PostgreSQL migrations and table/account seed scripts.
 - React admin dashboard and client portal, including email-based client verification and email/password account setup.
-- MQTT ingestion, table status and thresholds, WebSocket updates, Option A with late labels, and retry-safe persistence. Database migrations 001–021.
+- MQTT ingestion, table status and thresholds, WebSocket updates, Option A with late labels, and retry-safe persistence. Database migrations 001–023.
 - ESP32 firmware 1.7.0 targets MAX4466 with ADC headroom diagnostics, compatibility with backend LED counts, and backend critical authorization. The two-second capture build still needs an on-device calibration and upload check.
 - Optional FastAPI/YAMNet classification service. This is a prototype supplementary feature, not a validated classifier or core dependency.
 
