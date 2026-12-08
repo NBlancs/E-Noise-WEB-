@@ -9,7 +9,11 @@ export const clientApi = {
   logout: () => apiClient.post("/api/client/logout", {}),
   profile: () => apiClient.get("/api/client/profile"),
   updateProfile: payload => apiClient.patch("/api/client/profile", payload),
+  requestPasswordCode: payload => apiClient.post("/api/client/change-password/code", payload),
   changePassword: payload => apiClient.post("/api/client/change-password", payload),
+  forgotPassword: email => apiClient.post("/api/client/forgot-password", { email }, { auth: false }),
+  checkResetLink: token => apiClient.get(`/api/client/reset-password${toQueryString({ token })}`, { auth: false }),
+  resetPassword: (token, password) => apiClient.post("/api/client/reset-password", { token, password }, { auth: false }),
   logs: params => apiClient.get(`/api/client/logs${toQueryString(params)}`),
   violations: params => apiClient.get(`/api/client/violations${toQueryString(params)}`)
 };

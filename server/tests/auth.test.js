@@ -112,7 +112,9 @@ test("profile update and password change", async () => {
   assert.equal(wrongCurrent.status, 400);
   const tooShort = await api().post("/api/auth/change-password").set(bearer(admin.token)).send({ current_password: admin.password, new_password: "short" });
   assert.equal(tooShort.status, 400);
-  const changed = await api().post("/api/auth/change-password").set(bearer(admin.token)).send({ current_password: admin.password, new_password: "Another123" });
+  assert.equal((await api().post("/api/auth/change-password/code").set(bearer(admin.token)).send({ current_password: admin.password, new_password: "Another123" })).status, 200);
+  const code = /\b(\d{6})\b/.exec(testOutbox.at(-1).text)[1];
+  const changed = await api().post("/api/auth/change-password").set(bearer(admin.token)).send({ current_password: admin.password, new_password: "Another123", code });
   assert.equal(changed.status, 200);
   const login = await api().post("/api/auth/login").send({ email: admin.email, password: "Another123" });
   assert.equal(login.status, 200);

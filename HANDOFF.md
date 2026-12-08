@@ -36,7 +36,7 @@ Earlier development evidence (November 2026):
 ## 3. Folder map
 - `capstone/src/`: `pages/` (one file per route, lazy-loaded in `App.jsx`), `components/common/` (FormFields, Modal, UiStates, DataTable, DateRangeFilter, Pager, PagedList, AuthLayout, ProfileForms), `components/layout/` (AppLayout with mobile menu, Sidebar, ClientLayout), `hooks/` (useAsync, useRealtime, useTables...), `services/` (apiClient + one file per API area), `utils/` (dates, formatting, validation), `styles.css` (design tokens in `:root`).
 - `server/src/`: `config/` (env, db, dbConfig for SSL), `middleware/` (auth, errorHandler, rateLimits), `routes/`, `controllers/`, `services/`, `models/`, `mqtt/`, `realtime/wsServer.js`, `utils/validate.js` (all input checks).
-- `server/db/`: `migrations/` (001–021), `migrate.js`, `seed.js` (isolated demo data), and `seed-tables.js` (table rows). `tools/simulator/` contains virtual nodes, local MQTT, mock ML, scenario tests, and the latency benchmark.
+- `server/db/`: `migrations/` (001–023), `migrate.js`, `seed.js` (isolated demo data), and `seed-tables.js` (table rows). `tools/simulator/` contains virtual nodes, local MQTT, mock ML, scenario tests, and the latency benchmark.
 - `firmware/enoise_node/`: `enoise_node.ino`, `secrets.example.h` (copy to gitignored `secrets.h`).
 - `ml-service/`: `app.py`, `category_mapping.py` (explicit class lists + verified index ranges), `tests/` (unittest + the YAMNet class map fixture), `finetune_stub.py` (intentionally a stub: no labeled dataset), `Dockerfile`.
 - `docs/HARDWARE_GUIDE.md`: wiring and bench tests.

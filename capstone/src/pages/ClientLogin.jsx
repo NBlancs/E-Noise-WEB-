@@ -46,12 +46,15 @@ export default function ClientLogin() {
     <AuthLayout subtitle="Client" title="Sign in" onSubmit={submit}>
       <Input label="Email" type="email" autoComplete="email" value={form.email} onChange={email => setForm(p => ({ ...p, email }))} required />
       <Input label="Password" type="password" autoComplete="current-password" value={form.password} onChange={password => setForm(p => ({ ...p, password }))} required />
+      <div className="auth-forgot"><Link to={PATHS.clientForgotPassword}>Forgot password?</Link></div>
       {error && <div className="form-error" role="alert">{error}</div>}
       {showSetupHelp && (
         <div className="alert alert-info">
-          No password yet? Use the setup email we sent.{" "}
+          Forgot your password? <Link to={PATHS.clientForgotPassword}>Reset it</Link>
+          <br />
+          Never set one?{" "}
           <button type="button" className="link-btn" onClick={resend} disabled={!isValidEmail(form.email) || resendState === "sending" || resendState === "sent"}>
-            {resendState === "sending" ? "Sending..." : resendState === "sent" ? "Email sent if setup is pending" : resendState === "error" ? "Try again" : "Resend setup email"}
+            {resendState === "sending" ? "Sending..." : resendState === "sent" ? "Setup email sent if your setup is unfinished" : resendState === "error" ? "Try again" : "Resend setup email"}
           </button>
         </div>
       )}

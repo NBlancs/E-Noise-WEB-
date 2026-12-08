@@ -109,19 +109,6 @@ export async function updateProfile(id, body = {}) {
   return clientsModel.publicClient(await clientsModel.update(id, { full_name, contact }));
 }
 
-export async function changePassword(id, body = {}) {
-  const client = await clientsModel.findById(id);
-  if (!client || !await checkPassword(body.current_password, client.password_hash)) {
-    throw badRequest("Current password is incorrect.");
-  }
-  const newPassword = check.password(body.new_password, "New password");
-  if (newPassword === body.current_password) throw badRequest("New password must differ from the current password.");
-  await clientsModel.update(id, { full_name: client.full_name, contact: client.contact || "", password_hash: await hashPassword(newPassword) });
-  // Sign out every other session of this client; this one gets a new token.
-  const version = await clientsModel.bumpTokenVersion(id);
-  return { message: "Password updated. Other devices were signed out.", token: signSession(id, "client", { version }) };
-}
-
 function listOptions(query = {}) {
   return { ...check.dateRange({ from: query.from, to: query.to }), ...check.paging(query) };
 }

@@ -1,7 +1,8 @@
 // Defense fixes (migration 019 and the account changes):
 // - one email can hold an admin account AND a client account, each with its
 //   own password; nothing done on one touches the other
-// - changing a password needs no email; it signs out every other session
+// - changing a password needs the current password and an emailed code;
+//   it signs out every other session
 // - email links point at the new website addresses
 // - confirmation_seconds is at least 1 (API and database)
 // - the incident export has peak_db, top_class, filter_reason; JSON has numbers
@@ -17,6 +18,8 @@ after(closeDatabase);
 
 const linkFrom = mail => /(https?:\/\/\S+token=[a-f0-9]+)/.exec(mail.text)[1];
 const tokenFrom = mail => /token=([a-f0-9]+)/.exec(mail.text)[1];
+
+const codeFrom = mail => /\b(\d{6})\b/.exec(mail.text)[1];
 
 const EMAIL = "both.roles@example.test";
 const ADMIN_PW = "Admin-pass-111";
@@ -85,20 +88,22 @@ test("npm run admin:create accepts an email that already has a client account, a
   assert.equal((await api().post("/api/auth/login").send({ email: "staff@example.test", password: "Staff-admin-1" })).status, 200);
 });
 
-test("changing the ADMIN password: no email, other sessions signed out, this one continues, client account untouched", async () => {
+test("changing the ADMIN password: emailed code, other sessions signed out, this one continues, client account untouched", async () => {
   const first = (await api().post("/api/auth/login").send({ email: EMAIL, password: ADMIN_PW })).body.token;
   const second = (await api().post("/api/auth/login").send({ email: EMAIL, password: ADMIN_PW })).body.token;
-  const mailsBefore = testOutbox.length;
 
-  const wrong = await api().post("/api/auth/change-password").set(bearer(first)).send({ current_password: "nope-nope", new_password: "Admin-pass-333" });
+  const wrong = await api().post("/api/auth/change-password/code").set(bearer(first)).send({ current_password: "nope-nope", new_password: "Admin-pass-333" });
   assert.equal(wrong.status, 400);
-  const short = await api().post("/api/auth/change-password").set(bearer(first)).send({ current_password: ADMIN_PW, new_password: "short" });
+  const short = await api().post("/api/auth/change-password/code").set(bearer(first)).send({ current_password: ADMIN_PW, new_password: "short" });
   assert.equal(short.status, 400, "same rules as registration (8+ characters)");
 
-  const ok = await api().post("/api/auth/change-password").set(bearer(first)).send({ current_password: ADMIN_PW, new_password: "Admin-pass-333" });
+  const mailsBefore = testOutbox.length;
+  assert.equal((await api().post("/api/auth/change-password/code").set(bearer(first)).send({ current_password: ADMIN_PW, new_password: "Admin-pass-333" })).status, 200);
+  assert.equal(testOutbox.length, mailsBefore + 1, "the code is emailed");
+  const code = codeFrom(testOutbox.at(-1));
+  const ok = await api().post("/api/auth/change-password").set(bearer(first)).send({ current_password: ADMIN_PW, new_password: "Admin-pass-333", code });
   assert.equal(ok.status, 200);
   assert.ok(ok.body.token, "a fresh token for this session");
-  assert.equal(testOutbox.length, mailsBefore, "no email or code is needed");
   assert.equal((await api().get("/api/auth/me").set(bearer(second))).status, 401, "the other session is signed out");
   assert.equal((await api().get("/api/auth/me").set(bearer(ok.body.token))).status, 200);
   assert.equal((await api().post("/api/auth/login").send({ email: EMAIL, password: ADMIN_PW })).status, 401, "old password gone");
@@ -106,16 +111,16 @@ test("changing the ADMIN password: no email, other sessions signed out, this one
   assert.equal((await api().post("/api/client/login").send({ email: EMAIL, password: CLIENT_PW })).status, 200, "the client password did not change");
 });
 
-test("changing the CLIENT password: no email, other sessions signed out, admin account untouched", async () => {
+test("changing the CLIENT password: emailed code, other sessions signed out, admin account untouched", async () => {
   const first = (await api().post("/api/client/login").send({ email: EMAIL, password: CLIENT_PW })).body.token;
   const second = (await api().post("/api/client/login").send({ email: EMAIL, password: CLIENT_PW })).body.token;
-  const mailsBefore = testOutbox.length;
 
-  assert.equal((await api().post("/api/client/change-password").set(bearer(first)).send({ current_password: "nope-nope", new_password: "Client-pass-444" })).status, 400);
-  assert.equal((await api().post("/api/client/change-password").set(bearer(first)).send({ current_password: CLIENT_PW, new_password: "x".repeat(73) })).status, 400, "72-byte limit");
-  const ok = await api().post("/api/client/change-password").set(bearer(first)).send({ current_password: CLIENT_PW, new_password: "Client-pass-444" });
+  assert.equal((await api().post("/api/client/change-password/code").set(bearer(first)).send({ current_password: "nope-nope", new_password: "Client-pass-444" })).status, 400);
+  assert.equal((await api().post("/api/client/change-password/code").set(bearer(first)).send({ current_password: CLIENT_PW, new_password: "x".repeat(73) })).status, 400, "72-byte limit");
+  assert.equal((await api().post("/api/client/change-password/code").set(bearer(first)).send({ current_password: CLIENT_PW, new_password: "Client-pass-444" })).status, 200);
+  const code = codeFrom(testOutbox.at(-1));
+  const ok = await api().post("/api/client/change-password").set(bearer(first)).send({ current_password: CLIENT_PW, new_password: "Client-pass-444", code });
   assert.equal(ok.status, 200);
-  assert.equal(testOutbox.length, mailsBefore);
   assert.equal((await api().get("/api/client/profile").set(bearer(second))).status, 401, "the other session is signed out");
   assert.equal((await api().get("/api/client/profile").set(bearer(ok.body.token))).status, 200);
   assert.equal((await api().post("/api/client/login").send({ email: EMAIL, password: "Client-pass-444" })).status, 200);

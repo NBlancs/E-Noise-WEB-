@@ -79,7 +79,7 @@ export default function AdminProfile() {
         </section>
         <section className="card">
           <div className="card-header"><h2 className="card-title">Change password</h2></div>
-          <ChangePasswordForm onSubmit={authApi.changePassword} />
+          <ChangePasswordForm onRequestCode={authApi.requestPasswordCode} onSubmit={authApi.changePassword} />
         </section>
       </div>
     </div>

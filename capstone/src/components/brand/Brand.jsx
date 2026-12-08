@@ -19,33 +19,19 @@ export function BrandMark({ compact = false }) {
   );
 }
 
-const SPLASH_KEY = "enoise_splash_seen";
-const SPLASH_MS = 1800; // fade-in, blink, ring pulse, fade-out
-const REDUCED_MS = 450; // reduce motion: a quick fade only
-const FADE_MS = 400;
+const SPLASH_MS = 2800; // fade-in, blink, ring pulse, fade-out
+const REDUCED_MS = 900; // reduce motion: a static logo that fades
+const FADE_MS = 450;
 
-function splashSeen() {
-  try {
-    return sessionStorage.getItem(SPLASH_KEY) === "1";
-  } catch {
-    return true;
-  }
-}
-
-// Logo animation on the first visit of a browser session. It is an overlay:
-// the page underneath loads and signs in at the same time, so nothing waits
-// for it. A click skips it.
+// Logo animation every time the site is opened or reloaded (moving between
+// pages inside the app doesn't show it again). It is an overlay: the page
+// underneath loads and signs in at the same time, so nothing waits for it.
+// A click or tap skips it.
 export function SplashScreen() {
-  const [phase, setPhase] = useState(() => (splashSeen() ? "done" : "show"));
+  const [phase, setPhase] = useState("show");
   const [reduced] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
   useEffect(() => {
-    if (phase === "done") return undefined;
-    try {
-      sessionStorage.setItem(SPLASH_KEY, "1");
-    } catch {
-      /* no storage: it shows again next time, which is harmless */
-    }
     const total = reduced ? REDUCED_MS : SPLASH_MS;
     const leave = setTimeout(() => setPhase(p => (p === "done" ? p : "leaving")), total - FADE_MS);
     const done = setTimeout(() => setPhase("done"), total);
@@ -53,7 +39,7 @@ export function SplashScreen() {
       clearTimeout(leave);
       clearTimeout(done);
     };
-    // Runs once: the timers are set when the splash first shows.
+    // Runs once: the timers are set when the splash shows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

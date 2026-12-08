@@ -44,6 +44,7 @@ export default function Login() {
     <AuthLayout subtitle="Admin" title="Sign in" onSubmit={submit}>
       <Input label="Email" type="email" autoComplete="email" value={form.email} onChange={v => setForm(p => ({ ...p, email: v }))} required />
       <Input label="Password" type="password" autoComplete="current-password" value={form.password} onChange={v => setForm(p => ({ ...p, password: v }))} required />
+      <div className="auth-forgot"><Link to={PATHS.adminForgotPassword}>Forgot password?</Link></div>
       {error && <div className="form-error" role="alert">{error}</div>}
       {unverified && (
         <p className="auth-note">

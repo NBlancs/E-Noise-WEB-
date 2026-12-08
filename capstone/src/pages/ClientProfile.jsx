@@ -70,7 +70,7 @@ export default function ClientProfile() {
         </section>
         <section className="card">
           <div className="card-header"><h2 className="card-title">Change password</h2></div>
-          <ChangePasswordForm onSubmit={clientApi.changePassword} />
+          <ChangePasswordForm onRequestCode={clientApi.requestPasswordCode} onSubmit={clientApi.changePassword} />
         </section>
       </div>
     </>

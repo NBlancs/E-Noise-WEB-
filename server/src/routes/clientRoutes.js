@@ -11,11 +11,15 @@ router.post("/resend-verification", emailLimiter, clientController.resendVerific
 router.get("/verify-email", clientController.verify);
 router.post("/set-password", passwordLimiter, clientController.setPassword);
 router.post("/login", loginLimiter, clientController.login);
+router.post("/forgot-password", emailLimiter, clientController.forgotPassword);
+router.get("/reset-password", clientController.checkResetLink);
+router.post("/reset-password", passwordLimiter, clientController.resetPassword);
 
 // Everything below needs a client token. Data is always scoped to that client.
 router.use(requireClient);
 router.get("/profile", clientController.profile);
 router.patch("/profile", clientController.updateProfile);
+router.post("/change-password/code", passwordLimiter, clientController.requestPasswordCode);
 router.post("/change-password", passwordLimiter, clientController.changePassword);
 router.get("/logs", clientController.logs);
 router.get("/violations", clientController.violations);
