@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Input } from "../components/common/FormFields";
+import { Input, PhoneInput } from "../components/common/FormFields";
 import { AuthLayout } from "../components/common/AuthLayout";
 import { clientApi } from "../services/client";
-import { isValidEmail } from "../utils/validation";
+import { isValidEmail, phContact, phContactIssue } from "../utils/validation";
 
 // Step 1 of the client setup: name + email. The password is chosen later
 // from the link in the email (that also proves the email is theirs).
@@ -22,14 +22,15 @@ export default function ClientRegister() {
     if (!form.full_name.trim()) next.full_name = "Enter your full name.";
     else if (form.full_name.trim().length > 100) next.full_name = "Name must be 100 characters or fewer.";
     if (!isValidEmail(form.email)) next.email = "Enter a valid email address.";
-    if (form.contact.trim().length > 100) next.contact = "Contact must be 100 characters or fewer.";
+    const contactIssue = phContactIssue(form.contact);
+    if (contactIssue) next.contact = contactIssue;
     setErrors(next);
     setError("");
     if (Object.keys(next).length) return;
 
     setSubmitting(true);
     try {
-      await clientApi.register({ full_name: form.full_name.trim(), email: form.email.trim(), contact: form.contact.trim(), consent });
+      await clientApi.register({ full_name: form.full_name.trim(), email: form.email.trim(), contact: phContact(form.contact), consent });
       setDone(true);
     } catch (err) {
       setError(err.message);
@@ -50,7 +51,7 @@ export default function ClientRegister() {
     <AuthLayout subtitle="Client" title="Create account" intro="We'll email you a link to set your password." onSubmit={submit}>
       <Input label="Full name" autoComplete="name" value={form.full_name} onChange={update("full_name")} error={errors.full_name} required />
       <Input label="Email" type="email" autoComplete="email" value={form.email} onChange={update("email")} error={errors.email} required />
-      <Input label="Contact number (optional)" type="tel" autoComplete="tel" value={form.contact} onChange={update("contact")} error={errors.contact} />
+      <PhoneInput label="Contact number (optional)" digits={form.contact} onChange={update("contact")} error={errors.contact} />
       <div className="consent-notice" id="consent-notice">
         <p>Studify uses Project E-Noise to measure noise levels at each table. By creating an account, I understand that:</p>
         <ul>

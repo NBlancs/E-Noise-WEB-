@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { DB_UNIT } from "../../utils/formatting";
+import { PH_PREFIX, phDigitsInput } from "../../utils/validation";
 
 // Shared form controls. Each one has a label linked to the input (good for
 // screen readers and for tapping the label on phones) and can show an
@@ -50,6 +51,32 @@ export function Input({ label, hint, error, onChange, type = "text", ...props })
           </button>
         </div>
       ) : input}
+    </Field>
+  );
+}
+
+// Philippine contact number: a fixed "+63" in front of a box that keeps
+// only the 10 digits after it (pasting "+63 917..." or "0917..." works too).
+export function PhoneInput({ label, hint = "+63 and 10 digits, e.g. 9171234567", error, digits, onChange, ...props }) {
+  const id = useId();
+  return (
+    <Field id={id} label={label} hint={hint} error={error}>
+      <div className="phone-field">
+        <span className="phone-prefix" aria-hidden="true">{PH_PREFIX}</span>
+        <input
+          id={id}
+          className="form-input"
+          type="tel"
+          inputMode="numeric"
+          autoComplete="tel-national"
+          placeholder="9171234567"
+          value={digits}
+          aria-invalid={error ? "true" : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          onChange={e => onChange(phDigitsInput(e.target.value))}
+          {...props}
+        />
+      </div>
     </Field>
   );
 }

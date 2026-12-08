@@ -1,20 +1,27 @@
 import { useState } from "react";
 import { ProfileHeader } from "../components/common/ProfileHeader";
 import { ChangePasswordForm } from "../components/common/ProfileForms";
-import { Input } from "../components/common/FormFields";
+import { Input, PhoneInput } from "../components/common/FormFields";
 import { useAuth } from "../context/AuthContext";
 import { clientApi } from "../services/client";
+import { phContact, phContactIssue, phDigits } from "../utils/validation";
 
 export default function ClientProfile() {
   const { user, updateUser } = useAuth();
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ full_name: "", contact: "" });
+  // A number saved before the +63 rule that can't be read as one. Left
+  // blank, it is kept as it is.
+  const [oldContact, setOldContact] = useState("");
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const startEdit = () => {
-    setForm({ full_name: user?.full_name || "", contact: user?.contact || "" });
+    const saved = user?.contact || "";
+    const digits = phDigits(saved);
+    setForm({ full_name: user?.full_name || "", contact: digits ?? "" });
+    setOldContact(saved && digits === null ? saved : "");
     setErrors({});
     setMessage(null);
     setEditing(true);
@@ -25,12 +32,13 @@ export default function ClientProfile() {
     const next = {};
     if (!form.full_name.trim()) next.full_name = "Name is required.";
     else if (form.full_name.trim().length > 100) next.full_name = "Name must be 100 characters or fewer.";
-    if (form.contact.trim().length > 100) next.contact = "Contact must be 100 characters or fewer.";
+    const contactIssue = phContactIssue(form.contact);
+    if (contactIssue) next.contact = contactIssue;
     setErrors(next);
     if (Object.keys(next).length) return;
     setSaving(true);
     try {
-      const response = await clientApi.updateProfile({ full_name: form.full_name.trim(), contact: form.contact.trim() });
+      const response = await clientApi.updateProfile({ full_name: form.full_name.trim(), contact: form.contact ? phContact(form.contact) : oldContact });
       updateUser(response.client);
       setMessage({ ok: true, text: "Profile saved." });
       setEditing(false);
@@ -54,7 +62,8 @@ export default function ClientProfile() {
           {editing ? (
             <form onSubmit={save} noValidate>
               <Input label="Name" value={form.full_name} onChange={v => setForm(p => ({ ...p, full_name: v }))} error={errors.full_name} autoComplete="name" />
-              <Input label="Contact number" type="tel" value={form.contact} onChange={v => setForm(p => ({ ...p, contact: v }))} error={errors.contact} autoComplete="tel" />
+              <PhoneInput label="Contact number" digits={form.contact} onChange={v => setForm(p => ({ ...p, contact: v }))} error={errors.contact}
+                hint={oldContact ? `Saved as "${oldContact}". Type the 10 digits after +63 to update it, or leave blank to keep it.` : undefined} />
               <div className="form-actions">
                 <button type="button" className="btn" onClick={() => setEditing(false)}>Cancel</button>
                 <button className="btn btn-primary" disabled={saving}>{saving ? "Saving..." : "Save"}</button>

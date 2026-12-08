@@ -11,6 +11,34 @@ export function passwordIssue(value) {
   return null;
 }
 
+// Contact numbers: "+63" followed by exactly 10 digits (server: phContact).
+export const PH_PREFIX = "+63";
+
+/**
+ * The 10 digits after +63 from a typed, pasted or saved number
+ * ("+63 917 123 4567", "639171234567", "09171234567", "9171234567"),
+ * or null if it isn't a full number.
+ */
+export function phDigits(value) {
+  const match = /^(?:\+63|63|0)?(\d{10})$/.exec(String(value ?? "").replace(/[\s()-]/g, ""));
+  return match ? match[1] : null;
+}
+
+/** What the digits box keeps from what was typed or pasted: at most 10 digits. */
+export function phDigitsInput(value) {
+  return phDigits(value) ?? String(value ?? "").replace(/\D/g, "").slice(0, 10);
+}
+
+export function phContactIssue(digits) {
+  if (!digits) return null;
+  return /^\d{10}$/.test(digits) ? null : "Enter exactly 10 digits after +63.";
+}
+
+/** The value sent to the server: "+63" + 10 digits, or "" for none. */
+export function phContact(digits) {
+  return digits ? PH_PREFIX + digits : "";
+}
+
 export function thresholdIssue(warning, critical) {
   const w = Number(warning);
   const c = Number(critical);

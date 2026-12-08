@@ -21,6 +21,25 @@ export function optionalText(value, label, { max = 255, fallback = "" } = {}) {
   return text(value, label, { min: 0, max });
 }
 
+/** Philippine contact number: +63 followed by exactly 10 digits. */
+export const PH_CONTACT_PATTERN = /^\+63\d{10}$/;
+
+/**
+ * Optional contact number, stored as "+63" + 10 digits (spaces and dashes
+ * are dropped). Blank = no number. `current` is the saved value: a number
+ * saved before this rule may be sent back unchanged, so the person can
+ * still save other details.
+ */
+export function phContact(value, label = "Contact number", { current } = {}) {
+  if (isBlank(value)) return "";
+  const message = `${label} must be +63 followed by 10 digits.`;
+  if (typeof value !== "string") throw badRequest(message);
+  const compact = value.replace(/[\s-]/g, "");
+  if (PH_CONTACT_PATTERN.test(compact)) return compact;
+  if (current != null && current !== "" && value.trim() === String(current).trim()) return String(current);
+  throw badRequest(message);
+}
+
 export function email(value, label = "Email") {
   if (typeof value !== "string") throw badRequest("Enter a valid email address.");
   const trimmed = value.trim().toLowerCase();
