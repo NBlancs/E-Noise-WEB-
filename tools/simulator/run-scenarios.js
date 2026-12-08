@@ -125,6 +125,7 @@ function serverEnv(mockMlUrl) {
     ML_API_KEY: secrets.mlKey,
     VIOLATION_COOLDOWN_SECONDS: String(COOLDOWN_SECONDS),
     MAX_STRIKES_PER_DAY: "1",
+    STRIKE_COOLDOWN_HOURS: "2",
     SENSOR_STALE_SECONDS: "30"
   };
 }
@@ -514,7 +515,8 @@ async function sMlSlow() {
 }
 
 async function sRepeatOffender() {
-  // a) same day: the daily cap (MAX_STRIKES_PER_DAY=1) stops a 2nd strike
+  // a) same day, same category: the daily cap (MAX_STRIKES_PER_DAY=1) and the
+  //    per-category cooldown (STRIKE_COOLDOWN_HOURS=2) both stop a 2nd strike
   const since = new Date().toISOString();
   const a0 = await violationCount("a");
   await playAndWait([[2, "talking"]]);
@@ -522,8 +524,8 @@ async function sRepeatOffender() {
   const a1 = await violationCount("a");
   record(
     "S7a",
-    "Repeat offender, same day (2nd loud talking)",
-    "Incident CONFIRMED, but no 2nd strike within 24 h (daily cap)",
+    "Repeat offender, same category within 2 h (2nd loud talking)",
+    "Incident CONFIRMED, but no 2nd strike (daily cap + per-category cooldown)",
     `${fmtInc(inc)}; strikes ${a0}->${a1}`,
     inc.length === 1 && inc[0].status === "CONFIRMED" && a1 === a0
   );

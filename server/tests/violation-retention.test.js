@@ -11,9 +11,10 @@ import { cleanupOldViolations } from "../src/services/violationsService.js";
 
 let auth;
 before(async () => {
-  // These tests are about the ban rule itself; the daily strike cap has
-  // its own tests in strikes.test.js.
+  // These tests are about retention and ban recount; the daily strike cap and
+  // the per-category cooldown have their own tests in strikes.test.js.
   env.maxStrikesPerDay = 100;
+  env.strikeCooldownHours = 0;
   await resetDatabase();
   auth = bearer((await createAdmin()).token);
 });

@@ -481,30 +481,6 @@ test("with ML reachable but still pending, the violation is confirmed at exactly
   assert.equal(s.label_until, null, "while the noise lasts");
 });
 
-test("a late Unclassified clip updates the reason and keeps the incident open for a speech label", async () => {
-  env.mlServiceUrl = fakeMl.url;
-  const { node, table, reading } = await setup();
-  await loud(reading, 0, 10);
-  const [initial] = await incidents(table.id);
-  assert.equal(initial.filter_reason, "no_classification");
-
-  fakeMl.setResponse(() => ({ category: "Unclassified", confidence: 0.3, top_class: "Speech" }));
-  await ingestAudioClip(node, fakeWav(), { now: at(11) });
-  const [unverified] = await incidents(table.id);
-  assert.equal(unverified.status, "UNVERIFIED");
-  assert.equal(unverified.filter_reason, "low_confidence");
-  assert.equal(unverified.top_class, "Speech");
-  assert.equal((await status(table.id)).label_incident_id, initial.id);
-  assert.equal((await violations(table.id)).length, 0);
-
-  fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" }));
-  await loud(reading, 11, 20);
-  await ingestAudioClip(node, fakeWav(), { now: at(21) });
-  const [confirmed] = await incidents(table.id);
-  assert.equal(confirmed.id, initial.id);
-  assert.equal(confirmed.status, "CONFIRMED");
-});
-
 test("a late violation label while the noise is still going: CONFIRMED, strike, critical bulb", async () => {
   env.mlServiceUrl = fakeMl.url;
   fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" }));

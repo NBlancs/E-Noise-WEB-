@@ -40,6 +40,25 @@ export async function countRecent(occupantId, hours, client) {
 }
 
 /**
+ * Whether the occupant already earned a strike for the same violation
+ * category within the last `hours` hours (per-category strike cooldown).
+ */
+export async function hasRecentInCategory(occupantId, category, hours, client) {
+  if (!category || !(hours > 0)) return false;
+  const { rows } = await runnerFor(client).query(
+    `SELECT 1
+     FROM violations v
+     JOIN incidents i ON i.id = v.incident_id
+     WHERE v.occupant_id = $1
+       AND i.category = $2
+       AND v.created_at > clock_timestamp() - make_interval(secs => $3)
+     LIMIT 1`,
+    [occupantId, category, hours * 3600]
+  );
+  return rows.length > 0;
+}
+
+/**
  * Recount for the occupant's current ban: violations that were strikes when
  * the ban started (after ban_strikes_since, up to ban_started_at, and no
  * older than `windowDays` before the ban started).

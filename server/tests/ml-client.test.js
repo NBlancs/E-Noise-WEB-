@@ -43,6 +43,7 @@ test("a good answer includes top_class and marks the service up", async () => {
   assert.equal(sent.headers["x-api-key"], "secret-key");
   assert.equal(sent.headers["content-type"], "audio/wav");
   assert.equal(sent.headers["x-min-confidence"], String(env.minConfidence));
+});
 
 test("Unclassified is a valid response and weak legacy ambient labels become Unclassified", async () => {
   env.mlServiceUrl = fake.url;
