@@ -8,7 +8,7 @@ import { getWsUrl } from "../services/apiClient";
 // The server pushes:
 //   { type: "table:update", table }          one table's full live state
 //   { type: "incident:created", incident }   a new incident
-//   { type: "incident:updated", incident }   a late sound label decided an UNVERIFIED incident
+//   { type: "incident:updated", incident }   sound metadata or an administrator changed the incident
 // Reconnects by itself (2 s, growing to 15 s). Close code 4001 = the token was
 // rejected: the app signs out.
 

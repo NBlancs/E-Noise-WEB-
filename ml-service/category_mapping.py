@@ -11,11 +11,15 @@ Only three categories can become a violation on the server
 Mobile Phone Noise and Music. Impact Noise and Ambient Baseline are never
 violations; the split between those two only matters for the review UI.
 
-Hand-authored, not trained. Confidence thresholds live on the server
-(MIN_CONFIDENCE) and are placeholders until tuned with study-hub recordings.
+Hand-authored, not trained. The backend supplies its existing MIN_CONFIDENCE
+for each clip, and applies it again when tallying incident votes.
 """
 
+import numpy as np
+
+
 CATEGORIES = ["Loud Conversation", "Mobile Phone Noise", "Music", "Impact Noise", "Ambient Baseline"]
+UNCLASSIFIED = "Unclassified"
 
 # Index ranges in yamnet_class_map.csv (inclusive). Verified on the TF Hub
 # model (google/yamnet/1): 23 Sigh | 24 Singing ... 31 Rapping | 32 Humming
@@ -43,13 +47,13 @@ LOUD_CONVERSATION = {
     "Speech synthesizer",
     "Shout", "Bellow", "Whoop", "Yell", "Children shouting", "Screaming",
     "Laughter", "Baby laughter", "Giggle", "Snicker", "Belly laugh", "Chuckle, chortle",
-    "Cheering", "Chatter", "Crowd", "Hubbub, speech noise, speech babble", "Children playing",
+    "Chatter", "Hubbub, speech noise, speech babble",
 }
 # Deliberately NOT Loud Conversation: "Crying, sobbing", "Baby cry, infant cry",
 # "Whimper", "Wail, moan", "Whispering", "Sigh", "Groan", "Grunt", "Applause".
 
 MOBILE_PHONE = {
-    "Telephone", "Telephone bell ringing", "Ringtone", "Telephone dialing, DTMF", "Dial tone", "Busy signal",
+    "Telephone bell ringing", "Ringtone", "Telephone dialing, DTMF", "Dial tone", "Busy signal",
 }
 # Deliberately NOT phone: "Vibration", "Doorbell", "Ding-dong", "Water tap, faucet",
 # "Engine knocking", "Alarm", "Alarm clock", "Beep, bleep", "Buzzer".
@@ -113,6 +117,44 @@ def build_class_index_to_bucket(class_names) -> list[str]:
     """
     verify_class_map(class_names)
     return [bucket_for_class(index, name) for index, name in enumerate(class_names)]
+
+
+def summarize_scores(scores, class_names, class_buckets, min_confidence):
+    """Select a category supported by a majority of the model's audio windows."""
+    frames = np.atleast_2d(scores)
+    mean_scores = frames.mean(axis=0, dtype=np.float64)
+    ranked = sorted(range(len(mean_scores)), key=lambda index: -mean_scores[index])
+    groups = [(category, [index for index, bucket in enumerate(class_buckets) if bucket == category])
+              for category in CATEGORIES if category in class_buckets]
+    category_scores = np.column_stack([frames[:, indices].max(axis=1) for _, indices in groups])
+    votes = np.zeros(len(groups), dtype=int)
+    # YAMNet scores are independent activations. A small lead is ambiguous,
+    # particularly when both speech and music are present in the same window.
+    min_margin = 0.10
+    for window in category_scores:
+        strongest = int(window.argmax())
+        runner_up = np.delete(window, strongest).max(initial=0)
+        if window[strongest] >= min_confidence and window[strongest] >= runner_up + min_margin:
+            votes[strongest] += 1
+
+    category_means = category_scores.mean(axis=0, dtype=np.float64)
+    consensus = int(votes.argmax())
+    accepted = votes[consensus] * 2 > len(frames) and category_means[consensus] >= min_confidence
+    strongest = consensus if accepted else int(category_means.argmax())
+    winner, indices = groups[strongest]
+    winning_index = max(indices, key=lambda index: mean_scores[index])
+    confidence = float(category_means[strongest])
+    result = {
+        "category": winner if accepted else UNCLASSIFIED,
+        "confidence": confidence,
+        "top_class": class_names[winning_index],
+    }
+    top_five = [
+        {"class": class_names[index], "confidence": float(mean_scores[index]), "category": class_buckets[index]}
+        for index in ranked[:5]
+    ]
+    return result, {"top_five": top_five, "winning_category": winner, "winning_confidence": confidence,
+                    "window_count": len(frames), "supporting_windows": int(votes[strongest])}
 
 
 def print_boundaries(class_names) -> None:

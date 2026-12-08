@@ -61,10 +61,10 @@ rules) → **models** (the only place with SQL). Input checks are in
 → `mqtt/topics.js` (`parseTelemetry`) → `services/telemetryService.js` (`ingestTelemetry`)
 → `models/tablesModel.js`, `sensorStatusModel.js`, `noiseReadingsModel.js`.
 
-- Each ESP32 samples its microphone about 4,000 times a second, passes every
-  sample through a 150 Hz high-pass filter (against highway rumble), and every
-  second publishes the RMS level as an estimated dB value with its firmware
-  version: `{"db_level":61.3,"fw":"1.1.0"}` on `enoise/<NODE_ID>/telemetry`.
+- The ESP32 samples the MAX4466 on GPIO34 with a 4 kHz target, applies a
+  150 Hz high-pass and computes centered RMS over a nominal one-second window.
+  It publishes the provisional raw dB (est.) value and configuration revision.
+  [MAX4466 measurement and diagnostics](docs/CALIBRATION.md)
 - The API subscribes to `enoise/+/telemetry` (and `/status`, `/audio`).
   `parseTelemetry` rejects anything that isn't JSON with a number from 0 to 200.
 - The node ID in the topic must match a table's **Sensor node ID**. Unknown IDs
@@ -101,16 +101,12 @@ rules) → **models** (the only place with SQL). Input checks are in
 `pages/Thresholds.jsx`.
 
 - Each table has a **warning** and a **critical** threshold. New tables get
-  68 / 75 dB from `DEFAULT_WARNING_THRESHOLD` / `DEFAULT_CRITICAL_THRESHOLD`
-  (provisional until calibration); admins change them on the Thresholds page.
-- `computeLedCounts` turns each reading into the 11-LED pattern: green 1–5 in
-  steps from a quiet floor (50 dB) up to warning, yellow 1–3 between warning and
-  critical, 1 red at critical and 2 red at critical + 5 dB (provisional band
-  edges, `LED_GREEN_FLOOR_DB` / `LED_RED_STEP_DB`). The API sends that pattern
-  back to the node on `enoise/<node>/led` (not retained, with its send time
-  `ts`). **The node never decides its own LEDs.** Firmware 1.2.0 turns them
-  off after 30 s without an MQTT connection and ignores a command older than
-  15 s, so it never shows an old state after reconnecting.
+  68 / 75 dB (est.) from `DEFAULT_WARNING_THRESHOLD` / `DEFAULT_CRITICAL_THRESHOLD`.
+  Administrators can change them on the Thresholds page.
+- The node renders ten ordinary LEDs locally using the acknowledged settings.
+  The backend uses the same bands in `computeLedCounts` for the dashboard and
+  sends critical authorization and heartbeats on `enoise/<node>/led`.
+  [Configuration and failsafes](docs/LED_CONFIGURATION.md)
 - A reading at or above critical starts a **loud streak**. Dips of up to 2 s
   don't end it; a silence of more than 5 s throws it away.
 - When the streak has lasted the table's **`confirmation_seconds`** (10 s by
@@ -124,14 +120,16 @@ rules) → **models** (the only place with SQL). Input checks are in
 ## 4. Sound classification (decides the strike, never the incident)
 
 **Files:** `services/telemetryService.js` (`maybeRequestAudio`, `ingestAudioClip`) →
-`mqtt/mqttClient.js` (`requestAudioClip`) → firmware `captureAndPublishAudio` →
+`mqtt/mqttClient.js` (`requestAudioClip`) → firmware `audio_adc.ino` →
 `services/mlClient.js` (`classifyAudioClip`) → `ml-service/app.py` →
 `ml-service/category_mapping.py` → `models/sensorStatusModel.js` (`appendStreakLabel`) →
 `utils/violationRules.js` (`decideVerdict`).
 
-- When a table reaches the critical level (a loud streak starts), and every
-  5 s while it lasts, the API asks that node for a 1-second audio clip. The node records it at 16 kHz and sends it as
-  a WAV file on `enoise/<node>/audio`.
+- When a table reaches the critical level, the API can request a one-second
+  audio clip at most every 10 s while it stays loud. The firmware derives the
+  source rate from ADC DMA timing and uploads the WAV on `enoise/<node>/audio`
+  over a separate MQTT connection. The service converts it to mono float32 at
+  16 kHz. [Capture timing and verification](docs/YAMNET_CAPTURE.md)
 - A clip is only accepted within 10 s of the API's own request. It is
   forwarded to the ML service with the shared `X-API-Key`, and **never
   stored**; only the resulting label is kept.

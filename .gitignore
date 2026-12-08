@@ -37,5 +37,8 @@ firmware/**/secrets.h
 # Arduino IDE build cache
 firmware/**/build/
 
+# ML debug mode (DEBUG_SAVE_CLIPS=1): real audio clips, never commit them
+ml-service/debug_clips/
+
 # Archives (old snapshots, downloads)
 *.zip

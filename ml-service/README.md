@@ -9,31 +9,26 @@ pinned: false
 ---
 <!-- The block above is read by Hugging Face Spaces (Docker SDK). Leave it at the very top. -->
 
-# Project E-Noise — ML classification service (Phase 7)
+# Project E-Noise ML classification service
 
 A small FastAPI microservice that classifies a short audio clip into one of
 this project's five noise categories (`Loud Conversation`, `Mobile Phone Noise`,
 `Music`, `Impact Noise`, `Ambient Baseline`) using Google's pretrained **YAMNet**
 model (521-class AudioSet classifier, loaded from TensorFlow Hub). The backend
-uses the label to decide whether a loud event counts as a violation: only
-Loud Conversation, Mobile Phone Noise and Music can.
+uses this label to describe a violation confirmed by sustained dB readings.
 
 The Node backend (`server/`) never runs inference itself — it forwards
 each WAV clip it receives from a table's ESP32 node over MQTT to this
-service's `/classify` endpoint and stores only the returned label +
-confidence. **No audio is ever written to disk here** — a clip is decoded
-in memory, classified, and discarded (matches the spec's "no raw audio
-storage" rule).
+service's `/classify` endpoint and stores only the classification result.
+The service decodes clips in memory and discards them after inference.
 
-## Status: prototype-stage classifier, not a fine-tuned model
+## Model and validation status
 
 This maps YAMNet's 521 pretrained AudioSet classes to the project's 5
 categories with explicit class-name lists plus two index ranges
-(`category_mapping.py`) — there is no labeled Project E-Noise audio behind
-it yet. Treat its output
-as a reasonable starting signal for the live demo, not a validated
-accuracy number for your methodology writeup. See "Fine-tuning later" below
-for the intended upgrade path once you've collected labeled clips.
+(`category_mapping.py`). Phase 6 uses the original model weights. Automated
+tests verify the classification rules and audio input contract with fixtures.
+Classification accuracy on the MAX4466 prototype still needs physical testing.
 
 ## Setup
 
@@ -66,6 +61,17 @@ ML_API_KEY=            # optional locally; must match the service's ML_API_KEY
 | `ML_API_KEY` | empty | Shared secret. When set, `/classify` needs the header `X-API-Key: <value>`. Always set it on Hugging Face (Spaces are public). |
 | `TFHUB_CACHE_DIR` | temp dir | Where YAMNet is cached. |
 | `YAMNET_URL` | `https://tfhub.dev/google/yamnet/1` | Model location (rarely changed). |
+| `MIN_CONFIDENCE` | `0.5` | Default minimum score for direct requests. The backend forwards its configured minimum on each classification request. |
+| `AUDIO_INPUT_DIAGNOSTICS` | off | `1` logs rates, sample counts, channel counts, model dtype, and whether the rate was checked against firmware capture timing. |
+
+### Classification diagnostics
+
+Each `/classify` request emits one `classification` JSON event. It records
+the top five YAMNet classes with scores and mapped categories, the winning
+category and score, the threshold used, and the clip outcome. Rejected
+requests or failed inference have an empty top-five list and a fixed failure
+reason. The event contains no clip, sample values, request identity, or API
+key. Phase 6 removed the former raw-clip debug mode.
 
 ### Troubleshooting: "contains neither 'saved_model.pb' nor 'saved_model.pbtxt'"
 
@@ -95,25 +101,27 @@ Use the folder named in the error. With `TFHUB_CACHE_DIR` set, it is inside that
    `ML_SERVICE_URL` on the backend. Check `https://<...>.hf.space/health`.
 
 Free Spaces go to sleep when unused and take a while to wake up. The backend
-gives up on a request after 15 s. If this service isn't answering, the backend
-logs a warning and keeps working, but every sustained loud event is then logged
-as UNVERIFIED (no strike, no critical bulb) until an admin reviews it.
+gives up on a classification request after 15 s and can still confirm
+General Noise violations from the readings.
 
 ## API
 
 ### `POST /classify`
-Header: `X-API-Key: <ML_API_KEY>` (only when `ML_API_KEY` is set; otherwise 401).
-Body: raw WAV bytes up to 2 MB, `Content-Type: audio/wav` (mono PCM16, any sample
-rate — this service resamples to YAMNet's required 16kHz if needed).
+Send up to 2 MB of WAV audio with `Content-Type: audio/wav`. Include
+`X-API-Key` if the service requires it. The backend sends `X-Min-Confidence`
+with its configured threshold. The service checks reported capture timing
+when present and resamples to 16 kHz mono float32 on a fixed amplitude scale.
+Legacy WAV files still decode using their declared rate. [Capture timing and verification](../docs/YAMNET_CAPTURE.md)
 
 Response:
 ```json
 { "category": "Loud Conversation", "confidence": 0.81, "top_class": "Conversation" }
 ```
-`category` is always one of the five project categories. `top_class` is
-YAMNet's own top AudioSet class inside the winning category; the backend
-stores it on the incident so admins can see what was heard ("Door",
-"Typing"...) when reviewing filtered events.
+`category` is one of the five project categories or `Unclassified`. A clip
+is Unclassified when available windows fail to agree on a clear category.
+The API still reports the strongest category score and a representative
+AudioSet class. The backend uses reliable clips to describe the violation
+and records General Noise when the available clips are inconclusive.
 
 ### `GET /health`
 Returns `{"status": "ok", "model_loaded": true}` once YAMNet has finished
@@ -123,11 +131,11 @@ loading (loading happens once at startup, not per-request).
 
 `category_mapping.py` assigns every one of YAMNet's 521 classes explicitly:
 - **Loud Conversation**: Speech, Conversation, Shout, Yell, Bellow, Whoop,
-  Screaming, Laughter, Giggle, Snicker, Belly laugh, Chuckle, Cheering,
-  Chatter, Crowd, Hubbub, Children playing/shouting... (23 classes). Crying,
+  Screaming, Laughter, Giggle, Snicker, Belly laugh, Chuckle,
+  Chatter, Hubbub, and Children shouting (20 classes). Crying,
   whispering, sighing, coughing are deliberately not included.
-- **Mobile Phone Noise**: Telephone, Telephone bell ringing, Ringtone,
-  Telephone dialing, Dial tone, Busy signal (6). Not Vibration, Doorbell,
+- **Mobile Phone Noise**: Telephone bell ringing, Ringtone,
+  Telephone dialing, Dial tone, Busy signal (5). Not Vibration, Doorbell,
   Water tap, Engine knocking, alarms or beeps.
 - **Music**: the class-map ranges 24-31 (Singing ... Rapping) and 132-276
   (Music ... Scary music), minus bells, chimes and a tuning fork (-> Ambient)
@@ -135,7 +143,7 @@ loading (loading happens once at startup, not per-request).
 - **Impact Noise**: Door, Slam, Knock, Tap, Bang, Thump, Smash, Breaking,
   Glass, Dishes, Cutlery, Drawer, Cupboard, Scrape, Clatter... (34).
 - **Ambient Baseline**: everything else (typing, air conditioning, fans,
-  traffic, footsteps, vibration, wind, silence...) (316).
+  traffic, footsteps, vibration, wind, silence...) (320).
 
 `verify_class_map()` checks the loaded class map against the expected names
 at the range boundaries, so a different model version can't silently shift
@@ -144,33 +152,15 @@ bucket sizes; `python -m unittest discover -s tests` runs the 16 mapping
 tests over all 521 classes (`tests/yamnet_class_map.csv` is the model's own
 class map).
 
-`app.py` averages YAMNet's per-frame scores across the clip, then chooses
-the category whose single strongest matching YAMNet class has the highest
-score. It deliberately does not sum scores across a bucket, because Ambient
-Baseline is the catch-all bucket and would otherwise win from having many
-small class scores.
+The service takes the strongest class per category in each complete YAMNet
+window. A window votes only if its best category meets `MIN_CONFIDENCE` and
+leads the runner-up by at least 0.10. A category must win a strict majority
+of the windows and meet the confidence threshold on average. Two-second
+firmware clips yield three complete windows. The overlap margin is provisional
+and needs validation on recordings from the installed MAX4466 nodes. Music
+has the same category whether played from a phone or another source.
 
-This is a reasonable zero-shot starting point, not a substitute for a
-model actually trained on your study hub's specific sounds — YAMNet was
-trained on general AudioSet clips, not tabletop conversations captured
-through a MAX9814 electret mic, so expect it to be noticeably rougher on
-borderline cases (a muffled thud vs. a dropped book, quiet chatter vs.
-ambient HVAC hum) than a fine-tuned model would be.
-
-## Fine-tuning later (once you have labeled clips)
-
-The intended upgrade path, once you've collected and labeled a batch of
-real study-hub recordings:
-
-1. For each labeled clip, run it through YAMNet's own embedding layer
-   (1024-dim vector per 0.96s frame) instead of its classification head.
-2. Train a small dense classifier (a couple of Dense layers, softmax over
-   your 4 categories) on those embeddings — this is standard YAMNet
-   transfer learning and needs far less data than training a classifier
-   from raw audio.
-3. Swap `category_mapping.py`'s class bucketing for a call into your
-   trained classifier head in `app.py`.
-
-`finetune_stub.py` sketches step 1-2 as a starting point — it is
-deliberately not wired into `app.py` yet since there's no dataset to train
-on. Fill in `load_labeled_clips()` once you have one.
+During the physical MAX4466 check, compare each known test sound with its
+top five classes, clip outcome, and final incident result. Keep the numeric
+and categorical observations. Test similar or mixed sounds as separate
+cases because the general AudioSet mapping can confuse them.

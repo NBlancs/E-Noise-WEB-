@@ -42,14 +42,14 @@ export default function Register() {
 
   if (done) {
     return (
-      <AuthLayout subtitle="Administrator registration" icon="ti-mail" title="Check your email" intro="Your account was created. Open the link in the verification email, then sign in.">
+      <AuthLayout subtitle="Admin" icon="ti-mail" title="Check your email" intro="Open the verification link, then sign in.">
         <Link className="btn btn-primary btn-block" to={PATHS.adminLogin}>Back to sign in</Link>
       </AuthLayout>
     );
   }
 
   return (
-    <AuthLayout subtitle="Administrator registration" title="Create an administrator account" intro="You need an invite code from the system owner." onSubmit={submit}>
+    <AuthLayout subtitle="Admin" title="Create account" intro="Invite code required." onSubmit={submit}>
       <Input label="Full name" autoComplete="name" value={form.full_name} onChange={update("full_name")} error={errors.full_name} required />
       <Input label="Email" type="email" autoComplete="email" value={form.email} onChange={update("email")} error={errors.email} required />
       <Input label="Password" type="password" autoComplete="new-password" value={form.password} onChange={update("password")} hint="At least 8 characters." error={errors.password} required />

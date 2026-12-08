@@ -24,14 +24,15 @@ Anything not checked on real hardware is marked **TODO (hardware)**.
 | When an incident is recorded | when a table stays at or above its critical threshold for its confirmation time. The sound label never decides this. | `server/src/services/telemetryService.js:162-163` |
 | Dip tolerance inside a loud streak | up to 2 s below critical | `telemetryService.js:17` |
 | Reading gap that discards an unrecorded streak | more than 5 s without a reading | `telemetryService.js:20` |
-| Incident status from the labels (at recording, or later) | strict majority of usable labels in a violation category → CONFIRMED ("Violation"); usable labels, other sounds → IGNORED ("Not a violation"); no usable label → UNVERIFIED ("Unverified"). A tie is not a violation. | `server/src/utils/violationRules.js:63-79`; UI labels `capstone/src/constants.js` (`INCIDENT_STATUS_LABELS`) |
-| Usable label | confidence ≥ 0.5 | `server/src/config/env.js:78` (`MIN_CONFIDENCE`) |
-| Late labels | an UNVERIFIED incident still takes labels while the noise lasts and up to 15 s after it ends | `violationRules.js:23` (`LATE_LABEL_SECONDS`), `telemetryService.js:229`, `telemetryService.js:241` (`applyLateLabel`) |
-| Strike (violation) | only for a CONFIRMED incident: a violation label, or an admin's "Confirm as violation" | `server/src/services/violationsService.js` (`recordViolationIfApplicable`), `server/src/services/incidentsService.js` (`updateIncident`) |
+| Automatic violation | Sustained validated readings at or above critical confirm a violation on an active table. The classifier can supply a sound category. Inconclusive sound is recorded as General Noise. | server/src/services/telemetryService.js, server/src/utils/violationRules.js |
+| Usable label | A majority of complete YAMNet windows must support a category, with minimum score 0.5 by default and at least a 0.10 lead over the next category in voting windows. | ml-service/category_mapping.py |
+| Late labels | The same violation can receive sound metadata while the streak is active and for up to 15 seconds after it ends. | server/src/utils/violationRules.js, server/src/services/telemetryService.js |
+| Strike (violation) | A confirmed incident for an assigned occupant can create a strike subject to the daily cap. | server/src/services/violationsService.js |
 | Who gets the strike | the occupant assigned to the table when the streak started; nobody assigned = no strike | `incidentsService.js` (`createIncident`, `occupantAt`) |
 | Critical bulb (11th LED) | only for a CONFIRMED incident while the noise is still going, and only while the node is online | `telemetryService.js:199-231` (`decide`), `telemetryService.js:253`, `server/src/services/tablesService.js:113` |
-| Cooldown after an incident | 120 s per table (no new streak starts) | `env.js:88` (`VIOLATION_COOLDOWN_SECONDS`) |
-| Strike cooldown | 2 h per occupant per violation category (duplicate same-category violations do not add a strike until 2 h pass; different categories still count) | `env.js:89` (`STRIKE_COOLDOWN_HOURS`), `violationsService.js:37`, `violationsModel.js:36` (`hasRecentInCategory`) |
+| Reconnect cooldown | A gap after a confirmed event pauses detection for 120 s by default. A streak ended by verified quiet allows a fresh incident. | `VIOLATION_COOLDOWN_SECONDS`, `telemetryService.js` |
+| Daily strike cap | 1 strike per occupant per rolling 24 h | `env.js:90` (`MAX_STRIKES_PER_DAY`), `violationsService.js:10`, `violationsService.js:42`, `violationsModel.js:33` (`countRecent`) |
+| Strike cooldown | 2 h per occupant per violation category (a same-category violation within 2 h adds no strike; different categories are not blocked by each other). Applies together with the daily cap: a strike needs to pass both. | `env.js:91` (`STRIKE_COOLDOWN_HOURS`), `violationsService.js:46`, `violationsModel.js:46` (`hasRecentInCategory`) |
 | Ban rule | 3 strikes within the last 30 days → banned for 7 days, released from the table, strike count restarts at 0 | `server/src/data/constants.js:19` (3), `env.js:47` (30 days), `violationsService.js:7` (7 days), `violationsService.js:52-54`, `server/src/models/occupantsModel.js:64-72` |
 
 ## 2. LED band mapping (11 LEDs: 5 green, 3 yellow, 2 red, 1 critical)
@@ -56,7 +57,7 @@ With the default thresholds (warning 68, critical 75), in dB (est.):
 | 72.67 to below 75 | 5 | 3 | 0 | off |
 | 75 to below 80 (critical) | 5 | 3 | 1 | off |
 | 80 and above | 5 | 3 | 2 | off |
-| any level, CONFIRMED incident while the noise lasts | as above | as above | as above | **blinking** (400 ms, firmware) |
+| at/above critical, confirmed live violation | as above | as above | as above | **blinking** (400 ms, firmware) |
 
 At least 1 green LED is always on while the node reports (`ledLogic.js:32`).
 The UI shows the level as QUIET / ELEVATED / LOUD
@@ -69,24 +70,24 @@ The UI shows the level as QUIET / ELEVATED / LOUD
 | Model | Google YAMNet (521 AudioSet classes), pretrained, not fine-tuned | `ml-service/category_mapping.py:39`, `ml-service/finetune_stub.py` (a stub: no labelled dataset) |
 | Number of categories | 5 | `server/src/data/constants.js:4`, `ml-service/category_mapping.py:18` |
 | Category names | Loud Conversation, Mobile Phone Noise, Music, Impact Noise, Ambient Baseline | same |
-| Violation categories | 3: Loud Conversation, Mobile Phone Noise, Music | `server/src/data/constants.js:9` |
+| Incident categories | Any of the five sound categories or General Noise. General Noise is not an ML output. | server/db/migrations/022_level_based_violations.sql |
 | Mapping | explicit class lists plus two index ranges (Singing 24–31, Music 132–276); everything else is Ambient Baseline. Hand-authored, not validated on Studify recordings. | `ml-service/category_mapping.py:1-16`, `:93-106` |
-| Decision inside the service | YAMNet scores averaged over the clip; per category the highest single class score; the category with the highest score wins; confidence = that score | `ml-service/app.py:116-142` |
-| When a clip is requested | when a table reaches its critical level (start of a loud streak), then every 5 s while the streak is unrecorded, and while an Unverified incident waits for a label. Not during a table's 120 s cooldown. | `telemetryService.js:174`, `telemetryService.js:22`, `telemetryService.js:136` |
-| Clip length and format | 1 s, 16 kHz, 16-bit mono PCM WAV (44-byte header + 32,000 bytes) | `firmware/enoise_node/enoise_node.ino:103-104`, `ml-service/app.py:32` |
-| How it is sent | node → MQTT topic `enoise/<node>/audio` (binary, streamed) → API → HTTPS POST `/classify` with `X-API-Key` → ML service | `enoise_node.ino:626`, `server/src/services/mlClient.js:55-60` |
+| Decision inside the service | The service compares category scores in each complete window, then requires a clear majority and sufficient mean score. Ambiguous clips are Unclassified. | ml-service/app.py, ml-service/category_mapping.py |
+| When a clip is requested | After a fresh critical reading, at the existing per-table request interval and with at most one request in flight. Classification samples up to three returned clips per streak. | server/src/services/telemetryService.js, server/src/config/env.js |
+| Clip length and format | Firmware 1.7.0 captures about two seconds of 16-bit mono PCM WAV near 16 kHz and reports actual timing in the 60-byte WAV header. The service also accepts earlier WAVs. | firmware/enoise_node/audio_adc.ino, ml-service/app.py |
+| How it is sent | node → authenticated MQTT/TLS connection on `enoise/<node>/audio` (binary, streamed) → API → HTTPS POST `/classify` with `X-API-Key` → ML service | `audio_adc.ino`, `server/src/services/mlClient.js` |
 | Accepted only if | it arrives within 10 s of the API's own request | `telemetryService.js:25`, `telemetryService.js:277-284` |
 | Timeouts | classify 15 s; health check 5 s, every 30 s | `mlClient.js:60`, `mlClient.js:38`, `server/src/server.js:77` |
-| Is audio stored? | **No.** The node holds it in RAM and frees it (`enoise_node.ino:633`); the API keeps it only in memory to forward it (`server/src/mqtt/topics.js:146`); the ML service decodes it in memory (`ml-service/app.py`, `io.BytesIO`). Only the label (category, confidence, top class) is stored. | as listed |
-| ML down or slow | incidents are still recorded, as UNVERIFIED (no strike until a label arrives in time or an admin confirms) | `telemetryService.js` (`decide`, no wait) |
+| Is audio stored? | The node captures only after a request and frees the RAM buffer (`audio_adc.ino`). The API forwards it in memory, and the ML service decodes it in memory. In production only the label (category, confidence, top class) is stored. | [YAMNet capture](YAMNET_CAPTURE.md) |
+| ML down or slow | Sustained critical readings still create a confirmed General Noise violation. | server/src/services/telemetryService.js |
 
 ## 4. Timing and storage
 
 | Fact | Value | Source |
 |---|---|---|
 | Reading interval (node) | 1 reading per second (RMS of that second) | `enoise_node.ino:92` |
-| Sampling inside the node | about 4 kHz (one ADC sample every 250 µs), 150 Hz first-order high-pass | `enoise_node.ino:129`, `enoise_node.ino:136` |
-| Value range sent by the node | clamped to 30–100 dB (est.) | `enoise_node.ino:162-163` |
+| Sampling inside the node | 4 kHz level target (250 µs interval), 150 Hz first-order high-pass, 2,000 samples minimum. The audio-enabled build takes every eighth ADC conversion from a nominal 32 kHz stream. | `firmware/enoise_node/level_measurement.h`, `firmware/enoise_node/audio_adc.ino` |
+| Value range sent by the node | clamped to 30–100 dB (est.) | `firmware/enoise_node/level_measurement.h` |
 | Storage interval | one `noise_readings` row per table per 10 s (average, peak, number of readings); every reading still goes through the incident rule | `server/src/services/readingWindows.js:16` |
 | Offline timeout | 30 s without a reading (or the node's MQTT Last Will) | `env.js:39` (`SENSOR_STALE_SECONDS`) |
 | Offline check interval | every 5 s, so a dead node shows offline 30–35 s after its last reading | `server/src/server.js:49` |
@@ -137,7 +138,7 @@ The UI shows the level as QUIET / ELEVATED / LOUD
 | Sideways scrolling of the page | **No**; wide tables scroll inside their own box | `styles.css:86`, `styles.css:248` |
 | Checked widths | 360, 390 and 430 px (headless Chrome, scripted check) | not in the repo; TODO: confirm on a real iPhone and Android phone (DEFENSE_CHECKLIST.md section 5) |
 
-## 8. Firmware pin map (ESP32 NodeMCU-32S, firmware 1.2.0)
+## 8. Firmware pin map (ESP32 NodeMCU-32S, firmware 1.4.0)
 
 Source: `firmware/enoise_node/enoise_node.ino:110-117`. The physical board
 orientation and wiring are **TODO (hardware): confirm on the bench**
@@ -145,19 +146,19 @@ orientation and wiring are **TODO (hardware): confirm on the bench**
 
 | Function | GPIO | Source line |
 |---|---|---|
-| MAX9814 OUT (microphone, ADC1) | 34 | `:110` |
+| MAX4466 OUT (microphone, ADC1) | 34 | `:110` |
 | Green LEDs 1–5 | 4, 5, 18, 19, 21 | `:114` |
 | Yellow LEDs 1–3 | 22, 23, 32 | `:115` |
 | Red LEDs 1–2 | 25, 26 | `:116` |
 | Critical LED | 27 | `:117` |
-| MAX9814 VDD / GND | 3V3 / GND | wiring comment `:30-33`, docs/HARDWARE_GUIDE.md |
+| MAX4466 VCC / GND | 3V3 / GND | wiring comment `:30-33`, docs/HARDWARE_GUIDE.md |
 
 Other firmware facts: LEDs off after 30 s without an MQTT connection
 (`:97`) and after 30 s without an LED command (`:96`); LED commands older
 than 15 s are ignored (`:98`); NTP servers pool.ntp.org, time.google.com,
 time.cloudflare.com, asked again every 30 s until the clock is set (`:99`,
 `:285`); watchdog restart after 30 s stuck (`:100`); payload
-`{"db_level":61.3,"fw":"1.2.0"}` (`:456`). **TODO (hardware): firmware 1.2.0
+`{"db_level":61.3,"fw":"1.4.0"}` (`:456`). **TODO (hardware): firmware 1.4.0
 is compiled only, not tested on a real node.**
 
 ## 9. Database tables (for the ERD)

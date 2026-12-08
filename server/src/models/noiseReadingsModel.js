@@ -126,12 +126,13 @@ export async function deleteOlderThanBatch(days, batchSize = 50000) {
 }
 
 /** One 10-second window of a table's readings (services/readingWindows.js). */
-export async function createWindow({ table_id, db_level, peak_db, samples, classification, confidence, recorded_at }) {
+export async function createWindow({ table_id, db_level, peak_db, samples, classification, confidence, recorded_at, persistence_key }) {
   const { rows } = await query(
-    `INSERT INTO noise_readings (table_id, db_level, peak_db, samples, classification, confidence, recorded_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO noise_readings (table_id, db_level, peak_db, samples, classification, confidence, recorded_at, persistence_key)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (persistence_key) WHERE persistence_key IS NOT NULL DO NOTHING
      RETURNING *`,
-    [table_id, db_level, peak_db, samples, classification, confidence, recorded_at]
+    [table_id, db_level, peak_db, samples, classification, confidence, recorded_at, persistence_key]
   );
   return rows[0];
 }

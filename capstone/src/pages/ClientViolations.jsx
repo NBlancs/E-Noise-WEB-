@@ -6,7 +6,7 @@ const columns = [
   { key: "violation_number", label: "#", render: r => <span className="mono">{r.violation_number}</span> },
   { key: "date", label: "Date", render: r => formatDateTime(r.date) },
   { key: "table_name", label: "Table", render: r => `Table ${r.table_name}` },
-  { key: "noise_category", label: "Noise category", render: r => r.noise_category || "--" },
+  { key: "noise_category", label: "Category", render: r => r.noise_category || "--" },
   { key: "db_level", label: DB_UNIT, numeric: true, render: r => formatDb(r.db_level) }
 ];
 
@@ -16,8 +16,8 @@ export default function ClientViolations() {
       fetchPage={clientApi.violations}
       columns={columns}
       rowKey={r => `${r.violation_number}-${r.date}`}
-      emptyTitle="No violations found"
-      loadingLabel="Loading your violations..."
+      emptyTitle="No violations yet"
+      loadingLabel="Loading violations..."
       label="My violations"
     />
   );

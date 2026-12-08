@@ -28,6 +28,7 @@ export async function startBroker({ port = 1883, host = "127.0.0.1", verbose = f
     server.once("error", reject);
     server.listen(port, host, resolve);
   });
+  port = server.address().port;
   log(`[broker] MQTT listening on mqtt://${host}:${port}`);
 
   return {

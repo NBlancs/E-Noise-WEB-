@@ -6,9 +6,11 @@ export function ClassificationChip({ classification, confidence, critical = fals
     <div className={`classify-chip ${critical ? "chip-crit" : ""}`}>
       <div className="chip-ico ico-g"><i className="ti ti-ear" aria-hidden="true" /></div>
       <div className="grow">
-        <div className="chip-lbl">ML classification</div>
+        <div className="chip-lbl">Sound type</div>
         <div className="chip-val">{classification || "No label yet"}</div>
-        {classification && confidence != null && <div className="chip-conf">Confidence: {formatPercent(confidence)}%</div>}
+        {classification && confidence != null && (
+          <div className="chip-conf">{classification === "Unclassified" ? "Best model score" : "Confidence"}: {formatPercent(confidence)}%</div>
+        )}
       </div>
     </div>
   );

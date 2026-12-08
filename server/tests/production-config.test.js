@@ -47,8 +47,8 @@ test("production refuses a blank CORS_ORIGIN", () => {
   assert.match(run.stderr, /CORS_ORIGIN/);
 });
 
-test("STRIKE_COOLDOWN_HOURS defaults to 2, accepts custom values, rejects negative values, and warns on legacy MAX_STRIKES_PER_DAY", () => {
-  const checkScript = `const { env } = await import(${JSON.stringify(envModule)}); console.log("cooldown=" + env.strikeCooldownHours);`;
+test("strike limits: STRIKE_COOLDOWN_HOURS defaults to 2 and MAX_STRIKES_PER_DAY to 1; both are configurable and validated", () => {
+  const checkScript = `const { env } = await import(${JSON.stringify(envModule)}); console.log("cooldown=" + env.strikeCooldownHours + " cap=" + env.maxStrikesPerDay);`;
   const runCheck = overrides => {
     const envVars = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...complete, ...overrides };
     return spawnSync(process.execPath, ["--input-type=module", "-e", checkScript], {
@@ -60,7 +60,7 @@ test("STRIKE_COOLDOWN_HOURS defaults to 2, accepts custom values, rejects negati
 
   const def = runCheck({});
   assert.equal(def.status, 0, def.stderr);
-  assert.match(def.stdout, /cooldown=2/);
+  assert.match(def.stdout, /cooldown=2 cap=1$/m);
 
   const zero = runCheck({ STRIKE_COOLDOWN_HOURS: "0" });
   assert.equal(zero.status, 0, zero.stderr);
@@ -74,8 +74,11 @@ test("STRIKE_COOLDOWN_HOURS defaults to 2, accepts custom values, rejects negati
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /STRIKE_COOLDOWN_HOURS/);
 
-  const legacy = runCheck({ MAX_STRIKES_PER_DAY: "1" });
-  assert.equal(legacy.status, 0, legacy.stderr);
-  assert.match(legacy.stderr, /MAX_STRIKES_PER_DAY is no longer used/);
-  assert.match(legacy.stdout, /cooldown=2/);
+  const cap = runCheck({ MAX_STRIKES_PER_DAY: "3" });
+  assert.equal(cap.status, 0, cap.stderr);
+  assert.match(cap.stdout, /cooldown=2 cap=3$/m);
+
+  const badCap = runCheck({ MAX_STRIKES_PER_DAY: "0" });
+  assert.equal(badCap.status, 1);
+  assert.match(badCap.stderr, /MAX_STRIKES_PER_DAY/);
 });

@@ -2,12 +2,13 @@
 // 014), the firmware comments and ml-service/category_mapping.py. Keep the
 // strings identical. Exactly five ML sound categories.
 export const ML_CATEGORIES = ["Loud Conversation", "Mobile Phone Noise", "Music", "Impact Noise", "Ambient Baseline"];
+// A clip outcome with no category eligible to vote.
 export const ML_UNCLASSIFIED = "Unclassified";
 
-// Only these categories can become a CONFIRMED violation. Every other loud
-// sound is logged as IGNORED for review (no strike, no critical bulb, no
-// ban count). Remove an entry here to stop it counting.
-export const VIOLATION_CATEGORIES = ["Loud Conversation", "Mobile Phone Noise", "Music"];
+// General Noise is an incident category for a confirmed level violation
+// without a reliable sound label. The model still reports only its five categories.
+export const GENERAL_NOISE = "General Noise";
+export const VIOLATION_CATEGORIES = [...ML_CATEGORIES, GENERAL_NOISE];
 
 // CONFIRMED  = a violation (strike, critical bulb while the streak is live)
 // IGNORED    = loud, but the sound is not a violation category (or the table is paused)

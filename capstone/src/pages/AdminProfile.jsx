@@ -48,7 +48,7 @@ export default function AdminProfile() {
 
   return (
     <div className="page">
-      <Topbar title="Admin Profile" subtitle="Your account details and password">
+      <Topbar title="Admin Profile" subtitle="Account and password">
         <button type="button" className="btn btn-danger" onClick={signOut}><i className="ti ti-logout" /> Sign out</button>
       </Topbar>
       <section className="card"><ProfileHeader name={admin?.full_name} email={admin?.email} role="Administrator" /></section>

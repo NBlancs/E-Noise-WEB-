@@ -7,9 +7,9 @@ import { PATHS } from "../utils/routes";
 const MESSAGES = {
   loading: ["ti-loader-2 spin", "Verifying your email...", ""],
   success: ["ti-circle-check", "Email verified", "You can now sign in."],
-  invalid: ["ti-alert-triangle", "This verification link is invalid", "It may have been used already. Try signing in, or ask for a new link from the sign-in page."],
-  expired: ["ti-alert-triangle", "This verification link has expired", "Sign in and use \"Resend verification email\" to get a new link."],
-  error: ["ti-wifi-off", "Couldn't reach the server", "Please try again in a minute."]
+  invalid: ["ti-alert-triangle", "Link is invalid", "It may be used already. Try signing in."],
+  expired: ["ti-alert-triangle", "Link expired", "Sign in to get a new link."],
+  error: ["ti-wifi-off", "Server unreachable", "Try again in a minute."]
 };
 
 export default function VerifyEmail() {
@@ -32,7 +32,7 @@ export default function VerifyEmail() {
   const [icon, title, intro] = MESSAGES[state];
   return (
     <AuthLayout subtitle="Email verification" icon={icon} title={title} intro={intro}>
-      {state !== "loading" && <Link className="btn btn-primary btn-block" to={PATHS.adminLogin}>Go to admin sign in</Link>}
+      {state !== "loading" && <Link className="btn btn-primary btn-block" to={PATHS.adminLogin}>Admin sign in</Link>}
     </AuthLayout>
   );
 }

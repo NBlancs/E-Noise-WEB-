@@ -1,6 +1,7 @@
-// Strikes and bans after violation gating: the 2-hour per-category strike
-// cooldown, lifting a ban by recounting when an incident leaves CONFIRMED,
-// and confirming a filtered incident (category required).
+// Strikes and bans after violation gating: the daily strike cap, the 2-hour
+// per-category strike cooldown (both apply together), lifting a ban by
+// recounting when an incident leaves CONFIRMED, and confirming a filtered
+// incident (category required).
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { api, resetDatabase, closeDatabase, createAdmin, createTable, createOccupant, assign, bearer, query } from "./helpers.js";
@@ -12,7 +13,9 @@ before(async () => {
   auth = bearer((await createAdmin()).token);
 });
 after(closeDatabase);
+// Each test looks at one limit, so the other is lifted unless a test sets it.
 beforeEach(() => {
+  env.maxStrikesPerDay = 100;
   env.strikeCooldownHours = 2;
 });
 
@@ -52,6 +55,39 @@ async function banned() {
   assert.equal((await occupantOf(o.id)).status, "BANNED");
   return { table, o, ids };
 }
+
+test("daily strike cap: a second confirmed incident within 24 h is not a strike, even in another category", async () => {
+  env.maxStrikesPerDay = 1;
+  const { table, o } = await seated();
+  await post(table.id, { category: "Music" });
+  const second = await post(table.id, { category: "Loud Conversation" });
+  assert.equal(second.status, 201);
+  assert.equal(second.body.incident.status, "CONFIRMED", "still logged as a violation");
+  assert.equal((await violationsOf(o.id)).length, 1, "but only one strike");
+  assert.equal((await occupantOf(o.id)).strikes, 1);
+
+  await age(o.id, 25);
+  await post(table.id, { category: "Loud Conversation" });
+  assert.equal((await violationsOf(o.id)).length, 2, "a day later it counts again");
+});
+
+test("daily strike cap is configurable", async () => {
+  env.maxStrikesPerDay = 2;
+  const { table, o } = await seated();
+  await post(table.id, { category: "Music" });
+  await post(table.id, { category: "Loud Conversation" });
+  await post(table.id, { category: "Mobile Phone Noise" });
+  assert.equal((await violationsOf(o.id)).length, 2);
+});
+
+test("both limits apply: past the 2 h cooldown but within 24 h is still no strike under the daily cap", async () => {
+  env.maxStrikesPerDay = 1;
+  const { table, o } = await seated();
+  await post(table.id, { category: "Music" });
+  await age(o.id, 3);
+  await post(table.id, { category: "Music" });
+  assert.equal((await violationsOf(o.id)).length, 1, "cooldown passed, daily cap still blocks");
+});
 
 test("per-category strike cooldown: duplicate same-category within 2 h is not a strike, after 2 h it counts", async () => {
   const { table, o } = await seated();
@@ -163,7 +199,7 @@ test("confirming a filtered incident needs a violation category, then creates th
   assert.equal(noCategory.status, 400);
   assert.match(noCategory.body.error, /Choose a category/);
 
-  const wrongCategory = await put(filtered.id, { status: "CONFIRMED", category: "Impact Noise" });
+  const wrongCategory = await put(filtered.id, { status: "CONFIRMED", category: "Unclassified" });
   assert.equal(wrongCategory.status, 400);
   assert.match(wrongCategory.body.error, /Loud Conversation, Mobile Phone Noise, Music/);
 
@@ -174,15 +210,16 @@ test("confirming a filtered incident needs a violation category, then creates th
   assert.equal((await violationsOf(o.id)).length, 1);
 });
 
-test("a new CONFIRMED incident must use a violation category", async () => {
+test("a new CONFIRMED incident accepts General Noise and rejects an undefined category", async () => {
   const { table } = await seated();
-  const res = await post(table.id, { category: "Impact Noise" });
-  assert.equal(res.status, 400);
+  const res = await post(table.id, { category: "General Noise" });
+  assert.equal(res.status, 201, res.body.error);
+  assert.equal((await post(table.id, { category: "Unclassified" })).status, 400);
   const ignored = await post(table.id, { category: "Impact Noise", status: "IGNORED" });
   assert.equal(ignored.status, 201, "impact noise can still be logged for review");
 });
 
-test("editing notes on an old CONFIRMED row with a non-violation category still works", async () => {
+test("editing notes on an old CONFIRMED row still works", async () => {
   const { table } = await seated();
   const { rows } = await query(
     "INSERT INTO incidents (table_id, category, db_level, status, occurred_at) VALUES ($1, 'Impact Noise', 66, 'CONFIRMED', NOW()) RETURNING id",

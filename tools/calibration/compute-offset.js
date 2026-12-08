@@ -8,7 +8,7 @@
 //   reference_dB  what the reference meter showed (dB(A), slow)
 //   node_dB       what the node reported at the same time
 //   node_mv       optional: the node's "rms=... mV" from its Serial output;
-//                 if present, CAL_TABLE rows for the firmware are printed too
+//                 if present, electrical reference points are printed too
 //
 // Method (docs/CALIBRATION.md):
 //   offset = average over the levels of (reference - node)
@@ -91,7 +91,7 @@ export function computeCalibration(rows, { tolerance = DEFAULT_TOLERANCE_DB } = 
   const model = useFit ? { type: "gain+offset", ...fitLine(levels) } : { type: "offset", gain: 1, offset: mean(differences) };
   const errors = errorsFor(levels, model);
   const maxError = Math.max(...errors.map(e => Math.abs(e.error)));
-  // CAL_TABLE rows for the firmware: (mV RMS, reference dB) per level, sorted by mV.
+  // Electrical reference pairs by level, sorted by mV.
   const calTable = levels.every(l => l.mv != null) ? [...levels].sort((a, b) => a.mv - b.mv).map(l => ({ mv_rms: l.mv, db: l.ref })) : null;
   return { levels, differences, spread, model, errors, maxError, pass: maxError <= tolerance, tolerance, calTable };
 }
@@ -111,7 +111,7 @@ function report(result, verify) {
   out.push(`Largest remaining error: ${result.maxError.toFixed(2)} dB -> ${result.pass ? "PASS" : "FAIL"} (tolerance +/-${result.tolerance} dB)`);
   if (result.calTable) {
     out.push("");
-    out.push("Firmware CAL_TABLE rows for THIS node (enoise_node.ino), if you calibrate in the firmware instead:");
+    out.push("Optional comparison points (RMS millivolts and reference readings). The firmware curve remains unchanged:");
     for (const r of result.calTable) out.push(`  { ${r.mv_rms.toFixed(2).padStart(7)}f, ${r.db.toFixed(1)}f },`);
   }
   if (verify) {

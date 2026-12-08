@@ -45,6 +45,26 @@ test("a good answer includes top_class and marks the service up", async () => {
   assert.equal(sent.headers["x-min-confidence"], String(env.minConfidence));
 });
 
+test("Unclassified is a valid response and weak legacy ambient labels become Unclassified", async () => {
+  env.mlServiceUrl = fake.url;
+  for (const input of ["Unclassified", "Ambient Baseline"]) {
+    fake.setResponse(() => ({ category: input, confidence: 0.49999, top_class: "Typing" }));
+    assert.deepEqual(await classifyAudioClip(fakeWav()), { category: "Unclassified", confidence: 0.49999, top_class: "Typing" });
+  }
+  fake.setResponse(() => ({ category: "Ambient Baseline", confidence: env.minConfidence, top_class: "Typing" }));
+  assert.equal((await classifyAudioClip(fakeWav())).category, "Ambient Baseline");
+  assert.equal(isMlServiceUp(), true);
+});
+
+test("malformed successful responses cannot become incident votes", async () => {
+  env.mlServiceUrl = fake.url;
+  for (const answer of [null, { category: "Music", confidence: null }, { category: "Music", confidence: 1.001 }]) {
+    fake.setResponse(() => answer);
+    assert.equal(await classifyAudioClip(fakeWav()), null);
+    assert.equal(isMlServiceUp(), true);
+  }
+});
+
 test("Music is an accepted category; an unknown one is rejected but the service still counts as up", async () => {
   env.mlServiceUrl = fake.url;
   fake.setResponse(() => ({ category: "Music", confidence: 0.75, top_class: "Guitar" }));

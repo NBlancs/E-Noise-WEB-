@@ -1,21 +1,19 @@
-import { ML_UNCLASSIFIED } from "../data/constants.js";
 import * as tablesModel from "../models/tablesModel.js";
 import * as sensorStatusModel from "../models/sensorStatusModel.js";
 import * as noiseReadingsModel from "../models/noiseReadingsModel.js";
-import * as tableAssignmentsModel from "../models/tableAssignmentsModel.js";
-import * as occupantsModel from "../models/occupantsModel.js";
 import * as incidentsModel from "../models/incidentsModel.js";
-import { TABLE_STATUSES } from "../data/constants.js";
+import { ML_UNCLASSIFIED, TABLE_STATUSES } from "../data/constants.js";
 import { badRequest, conflict, notFound } from "../utils/errors.js";
 import * as check from "../utils/validate.js";
 import { computeLedCounts, computeStatus } from "../utils/ledLogic.js";
 import { serializeIncident } from "./incidentsService.js";
 import { env } from "../config/env.js";
+import { publishNodeConfiguration, clearNodeConfiguration } from "../mqtt/mqttClient.js";
 
 // 24 h average/peak per table are cached for a minute: they are computed
 // over up to 86,400 rows and were being recomputed on every reading.
 export const STATS_CACHE_MS = 60000;
-const statsCache = new Map(); // table id -> { at, stats }
+const statsCache = new Map(); // table id -> { expiresAt, result }
 
 export function clearStatsCache() {
   statsCache.clear();
@@ -23,10 +21,17 @@ export function clearStatsCache() {
 
 async function cachedStats(tableId) {
   const hit = statsCache.get(tableId);
-  if (hit && Date.now() - hit.at < STATS_CACHE_MS) return hit.stats;
-  const stats = await noiseReadingsModel.statsForTable(tableId);
-  statsCache.set(tableId, { at: Date.now(), stats });
-  return stats;
+  if (hit && Date.now() < hit.expiresAt) return hit.result;
+  const entry = { expiresAt: Infinity };
+  entry.result = noiseReadingsModel.statsForTable(tableId).then(stats => {
+    entry.expiresAt = Date.now() + STATS_CACHE_MS;
+    return stats;
+  }).catch(err => {
+    if (statsCache.get(tableId) === entry) statsCache.delete(tableId);
+    throw err;
+  });
+  statsCache.set(tableId, entry);
+  return entry.result;
 }
 
 // The live streak, for the dashboard's progress bar.
@@ -40,7 +45,7 @@ function monitoringBlock(table, s) {
     required_seconds: Number(table.confirmation_seconds),
     label_count: labels.length,
     decided: Boolean(s.active_incident_id),
-    // Recorded as UNVERIFIED and still listening for a sound label.
+    // The violation can still receive a sound label.
     awaiting_label: Boolean(s.active_incident_id) && s.label_incident_id === s.active_incident_id,
     peak_db: s.peak_db != null ? Number(s.peak_db) : null
   };
@@ -49,31 +54,26 @@ function monitoringBlock(table, s) {
 // Node ids become part of MQTT topic names, so only safe characters are allowed.
 const NODE_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 
-async function currentOccupant(tableId) {
-  const assignment = await tableAssignmentsModel.activeForTable(tableId);
-  if (!assignment) return null;
-  const occupant = await occupantsModel.findById(assignment.occupant_id);
-  return occupant ? { id: occupant.id, full_name: occupant.full_name, status: occupant.status } : null;
-}
-
 /** Full table state for the dashboard: config + live reading + LEDs + occupant. */
 export async function serializeTable(table) {
-  const [reading, stats, sensorStatus, occupant, lastIncidentAt] = await Promise.all([
-    noiseReadingsModel.latestForTable(table.id),
-    cachedStats(table.id),
-    sensorStatusModel.findByTableId(table.id),
-    currentOccupant(table.id),
-    incidentsModel.lastForTable(table.id)
-  ]);
-  const violationCount = occupant ? await occupantsModel.violationCount(occupant.id) : 0;
+  const details = await tablesModel.dashboardDetails(table.id, env.sensorStaleSeconds);
+  const stats = await cachedStats(table.id);
+  const sensorStatus = details?.table_id != null ? details : null;
+  const occupant = details?.occupant_id != null
+    ? { id: details.occupant_id, full_name: details.occupant_name, status: details.occupant_status }
+    : null;
   const online = sensorStatus?.effective_online ?? false;
 
   // Prefer the live value from MQTT (sensor_status); fall back to the latest
   // stored reading so a table still shows something before the first message.
-  const dbLevel = sensorStatus?.current_db != null ? Number(sensorStatus.current_db) : reading?.db_level != null ? Number(reading.db_level) : null;
-  const classification = sensorStatus?.classification ?? (sensorStatus?.confidence != null
-    ? ML_UNCLASSIFIED : reading?.classification ?? null);
-  const confidence = sensorStatus?.confidence != null ? Number(sensorStatus.confidence) : reading?.confidence != null ? Number(reading.confidence) : null;
+  const level = sensorStatus?.current_db ?? details?.history_db;
+  const dbLevel = level != null ? Number(level) : null;
+  const hasLiveResult = sensorStatus?.classification != null || sensorStatus?.confidence != null;
+  const classification = hasLiveResult
+    ? (sensorStatus.classification ?? ML_UNCLASSIFIED)
+    : (details?.history_classification ?? null);
+  const confidence = hasLiveResult ? sensorStatus.confidence : details?.history_confidence;
+  const status = computeStatus(dbLevel, table);
 
   return {
     id: table.id,
@@ -85,10 +85,11 @@ export async function serializeTable(table) {
     confirmation_seconds: table.confirmation_seconds,
     calibration_offset_db: Number(table.calibration_offset_db ?? 0),
     calibration_gain: Number(table.calibration_gain ?? 1),
+    led_config_version: Number(table.led_config_version),
     // configured_status is the admin setting (AVAILABLE/PAUSED/...);
     // status is the live noise level (SAFE/WARNING/CRITICAL).
     configured_status: table.status,
-    status: computeStatus(dbLevel, table),
+    status,
     // Online = the node said so AND reported recently (sensorStatusModel).
     is_online: online,
     // A loud streak is being timed but isn't decided yet.
@@ -101,21 +102,24 @@ export async function serializeTable(table) {
           last_seen: sensorStatus.last_seen,
           // As the node sent it, before calibration (for checking a calibration).
           raw_db: sensorStatus.raw_db != null ? Number(sensorStatus.raw_db) : null,
-          firmware_version: sensorStatus.firmware_version ?? null
+          firmware_version: sensorStatus.firmware_version ?? null,
+          applied_led_config_version: sensorStatus.applied_led_config_version == null
+            ? null : Number(sensorStatus.applied_led_config_version)
         }
       : null,
     current_db: dbLevel,
     avg_db: stats.avg_db,
     peak_db: stats.peak_db,
     classification,
-    confidence,
+    confidence: confidence != null ? Number(confidence) : null,
     // Green/yellow/red follow the reading; the critical bulb only turns on
     // after the confirmation engine (telemetryService) confirms it, and never
     // for an offline node (its last state is no longer true).
-    led_state: { ...computeLedCounts(dbLevel, table), critical: online && Boolean(sensorStatus?.led_critical) },
+    led_state: { ...computeLedCounts(dbLevel, table), critical: online && status === "CRITICAL" &&
+      table.status !== "PAUSED" && Boolean(sensorStatus?.led_critical) },
     occupant,
-    violation_count: violationCount,
-    last_incident_at: lastIncidentAt,
+    violation_count: details?.violation_count ?? 0,
+    last_incident_at: details?.last_incident_at ?? null,
     created_at: table.created_at,
     updated_at: table.updated_at
   };
@@ -183,6 +187,7 @@ export async function createTable(body = {}) {
 
   const table = await tablesModel.create(fields);
   await sensorStatusModel.createForTable(table.id);
+  publishNodeConfiguration(table);
   return serializeTable(table);
 }
 
@@ -190,12 +195,17 @@ export async function updateTable(id, body = {}) {
   const table = await findOrFail(id);
   const fields = readTableFields(body, table);
   await assertNoDuplicate({ ...fields, excludeId: table.id });
-  return serializeTable(await tablesModel.update(table.id, fields));
+  const updated = await tablesModel.update(table.id, fields);
+  if (table.sensor_node_id !== updated.sensor_node_id) clearNodeConfiguration(table.sensor_node_id);
+  if (table.led_config_version !== updated.led_config_version) publishNodeConfiguration(updated);
+  return serializeTable(updated);
 }
 
 export async function deleteTable(id) {
-  const removed = await tablesModel.remove(check.id(id, "Table id"));
+  const table = await findOrFail(id);
+  const removed = await tablesModel.remove(table.id);
   if (!removed) throw notFound("Table not found.");
+  clearNodeConfiguration(table.sensor_node_id);
 }
 
 export async function tableReadings(id, query = {}) {

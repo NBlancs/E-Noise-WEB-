@@ -45,7 +45,7 @@ export function OccupantModal({ open, initial, onClose, onSubmit }) {
     <Modal open={open} title="Edit occupant" onClose={onClose}>
       <form onSubmit={submit} noValidate>
         <Input label="Full name" value={form.full_name} onChange={update("full_name")} placeholder="e.g. Juan Dela Cruz" error={errors.full_name} required />
-        <Input label="Email" type="email" value={initial?.email || ""} onChange={() => {}} readOnly disabled hint="This is the occupant's login. Only they can change it." />
+        <Input label="Email" type="email" value={initial?.email || ""} onChange={() => {}} readOnly disabled hint="Login email. Only the occupant can change it." />
         <Input label="Contact (optional)" type="tel" value={form.contact} onChange={update("contact")} error={errors.contact} />
         {error && <div className="form-error" role="alert">{error}</div>}
         <div className="form-actions">

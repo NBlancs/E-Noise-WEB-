@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import * as noiseReadingsModel from "../models/noiseReadingsModel.js";
+import { retryPersistence } from "./persistenceRetry.js";
 
 // Stores one noise_readings row per table per 10-second window instead of
 // one per reading (docs/DB_LOAD_PROPOSAL.md, P2): db_level = the window's
@@ -21,18 +23,22 @@ const open = new Map(); // table id -> { start, sum, count, peak, classification
 const windowStart = at => new Date(Math.floor(new Date(at).getTime() / WINDOW_MS) * WINDOW_MS);
 
 async function write(tableId, w) {
+  const row = {
+    table_id: tableId,
+    db_level: Math.round((w.sum / w.count) * 100) / 100,
+    peak_db: w.peak,
+    samples: w.count,
+    classification: w.classification,
+    confidence: w.confidence,
+    recorded_at: w.start.toISOString(),
+    persistence_key: randomUUID()
+  };
   try {
-    await noiseReadingsModel.createWindow({
-      table_id: tableId,
-      db_level: Math.round((w.sum / w.count) * 100) / 100,
-      peak_db: w.peak,
-      samples: w.count,
-      classification: w.classification,
-      confidence: w.confidence,
-      recorded_at: w.start.toISOString()
-    });
+    await retryPersistence(() => noiseReadingsModel.createWindow(row), { idempotent: true });
+    return true;
   } catch (err) {
-    console.warn(`[readings] Could not store a 10 s window for table ${tableId}: ${err.message}`);
+    console.error(`[readings] Failed to persist table ${tableId} window ${row.recorded_at} (${row.samples} samples): ${err.message}`);
+    return false;
   }
 }
 
@@ -40,10 +46,9 @@ async function write(tableId, w) {
 export async function addReading(tableId, { db_level, classification, confidence, at }) {
   const start = windowStart(at);
   let w = open.get(tableId);
+  let closed;
   if (w && w.start.getTime() !== start.getTime()) {
-    // A new window began: store the previous one first.
-    open.delete(tableId);
-    await write(tableId, w);
+    closed = w;
     w = null;
   }
   if (!w) {
@@ -57,6 +62,7 @@ export async function addReading(tableId, { db_level, classification, confidence
     w.classification = classification;
     w.confidence = confidence ?? null;
   }
+  if (closed) await write(tableId, closed);
 }
 
 /**
@@ -67,9 +73,10 @@ export async function flushReadings({ now = new Date(), all = false } = {}) {
   let written = 0;
   for (const [tableId, w] of [...open]) {
     if (!all && w.start.getTime() + WINDOW_MS > new Date(now).getTime()) continue;
+    // Another reading/flush can replace this entry while a write is awaited.
+    if (open.get(tableId) !== w) continue;
     open.delete(tableId);
-    await write(tableId, w);
-    written += 1;
+    if (await write(tableId, w)) written += 1;
   }
   return written;
 }

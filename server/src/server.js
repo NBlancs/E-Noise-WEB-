@@ -8,6 +8,7 @@ import { sweepStaleSensors, sweepNeeded, noteSweepDone } from "./services/teleme
 import { cleanupOldReadings, cleanupPersonalData } from "./services/retentionService.js";
 import { checkMlHealth } from "./services/mlClient.js";
 import { flushReadings, WINDOW_SECONDS } from "./services/readingWindows.js";
+import { drainNodeQueues } from "./services/nodeQueue.js";
 
 // The WebSocket server shares the same HTTP server and port as the REST
 // API (at /ws), so only one port needs to be open.
@@ -21,11 +22,11 @@ server.listen(env.port, () => {
 });
 
 // One line per optional feature that is off or misconfigured, so the Render
-// log says right away why incidents stay UNVERIFIED or emails don't arrive.
+// log identifies unavailable optional services.
 // (MQTT logs its own line in connectMqtt.)
 function logOptionalFeatures() {
   if (!env.mlServiceUrl) {
-    console.warn("[ml] ML_SERVICE_URL is not set: classification is off. Incidents are still recorded, as UNVERIFIED (no strike until an admin confirms one).");
+    console.warn("[ml] ML_SERVICE_URL is not set. Sustained noise can still trigger General Noise violations.");
   } else {
     console.log(`[ml] Classifier at ${new URL(env.mlServiceUrl).host}${env.mlApiKey ? " (with API key)" : " (no API key)"}.`);
   }
@@ -70,7 +71,10 @@ async function runReadingsFlush() {
     console.warn(`[readings] Flush failed: ${err.message}`);
   }
 }
-const readingsFlushTimer = setInterval(runReadingsFlush, WINDOW_SECONDS * 1000);
+let readingsFlush;
+const readingsFlushTimer = setInterval(() => {
+  if (!readingsFlush) readingsFlush = runReadingsFlush().finally(() => { readingsFlush = undefined; });
+}, WINDOW_SECONDS * 1000);
 
 // Every 30 s, ping the ML service. The confirmation engine only waits for a
 // label while it answers, and the dashboard shows an "ML offline" badge.
@@ -127,6 +131,8 @@ async function shutdown(signal) {
   wss.clients.forEach(socket => socket.close(1001, "server restarting"));
   server.close();
   await disconnectMqtt();
+  await drainNodeQueues();
+  await readingsFlush;
   // Store the windows that are still open, so no readings are lost on a deploy.
   await flushReadings({ all: true }).catch(() => {});
   await pool.end().catch(() => {});

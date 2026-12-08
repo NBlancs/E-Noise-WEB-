@@ -1,5 +1,5 @@
 """
-Project E-Noise ML classification service (Phase 7).
+Project E-Noise ML classification service.
 
 Loads YAMNet once at startup, exposes POST /classify for the Node backend
 to forward WAV clips to. See README.md for setup and the mapping approach.
@@ -11,19 +11,26 @@ Space is public), /classify only accepts requests with the header
 
 import hmac
 import io
+import json
 import logging
+import math
 import os
 import shutil
+import struct
 from contextlib import asynccontextmanager
+from fractions import Fraction
 
 import numpy as np
 import soundfile as sf
 import tensorflow as tf
 import tensorflow_hub as hub
+from anyio import CapacityLimiter, to_thread
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
+from scipy.signal import resample_poly
+from starlette.requests import ClientDisconnect
 
-from category_mapping import CATEGORIES, build_class_index_to_bucket
+from category_mapping import CATEGORIES, build_class_index_to_bucket, summarize_scores
 from model_cache import broken_cache_dir
 
 logging.basicConfig(level=logging.INFO)
@@ -31,10 +38,22 @@ log = logging.getLogger("ml-service")
 
 YAMNET_SAMPLE_RATE = 16000  # YAMNet requires 16kHz mono float32 waveform input
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # a 1 s 16 kHz clip is ~32 KB; reject anything huge
+MAX_WAV_RATE = 192000
 YAMNET_URL = os.environ.get("YAMNET_URL", "https://tfhub.dev/google/yamnet/1")
 API_KEY = os.environ.get("ML_API_KEY", "")
+AUDIO_INPUT_DIAGNOSTICS = os.environ.get("AUDIO_INPUT_DIAGNOSTICS") == "1"
 
+
+def _confidence_threshold(value: str) -> float:
+    threshold = float(value)
+    if not math.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("Confidence threshold must be between 0 and 1.")
+    return threshold
+
+
+MIN_CONFIDENCE = _confidence_threshold(os.environ.get("MIN_CONFIDENCE", "0.5"))
 _state = {"model": None, "class_buckets": None}
+_inference_limit = CapacityLimiter(1)
 
 
 @asynccontextmanager
@@ -94,82 +113,154 @@ def health():
 
 @app.post("/classify")
 async def classify(request: Request):
-    if API_KEY and not hmac.compare_digest(request.headers.get("x-api-key", ""), API_KEY):
-        raise HTTPException(status_code=401, detail="Missing or wrong X-API-Key header.")
-    if _state["model"] is None:
-        raise HTTPException(status_code=503, detail="Model still loading, try again shortly.")
-    if int(request.headers.get("content-length") or 0) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Audio clip is too large.")
+    diagnostic = {"event": "classification", "top_five": [], "winning_category": None, "winning_confidence": None}
+    outcome = "Unavailable"
+    status = 503
+    try:
+        if API_KEY and not hmac.compare_digest(request.headers.get("x-api-key", "").encode(), API_KEY.encode()):
+            raise HTTPException(status_code=401, detail="Missing or wrong X-API-Key header.")
+        if _state["model"] is None:
+            raise HTTPException(status_code=503, detail="Model still loading, try again shortly.")
 
-    raw_bytes = await request.body()
-    if not raw_bytes:
+        override = request.headers.get("x-min-confidence")
+        try:
+            threshold = MIN_CONFIDENCE if override is None else _confidence_threshold(override)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid confidence threshold.") from None
+        diagnostic["min_confidence"] = threshold
+
+        raw_bytes = await _read_clip(request)
+        result, scores = await to_thread.run_sync(_classify_clip, raw_bytes, threshold, limiter=_inference_limit)
+        diagnostic.update(scores)
+        outcome = result["category"]
+        status = 200
+        return JSONResponse(result)
+    except HTTPException as exc:
+        status = exc.status_code
+        if status < 500:
+            outcome = "Rejected"
+        diagnostic["reason"] = exc.detail
+        raise
+    finally:
+        log.info("%s", json.dumps({**diagnostic, "outcome": outcome, "http_status": status}, allow_nan=False))
+
+
+async def _read_clip(request: Request) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            announced_size = int(content_length)
+            if announced_size < 0:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.") from None
+        if announced_size > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Audio clip is too large.")
+
+    body = bytearray()
+    try:
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Audio clip is too large.")
+            body.extend(chunk)
+    except ClientDisconnect:
+        raise HTTPException(status_code=400, detail="Incomplete request body.") from None
+    if not body:
         raise HTTPException(status_code=400, detail="Empty request body.")
-    if len(raw_bytes) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Audio clip is too large.")
+    return bytes(body)
 
+
+def _classify_clip(raw_bytes: bytes, threshold: float):
     try:
         waveform = _decode_wav_to_yamnet_input(raw_bytes)
-    except Exception as exc:  # noqa: BLE001 - want to surface any decode failure as a clean 400
-        log.warning("Failed to decode incoming audio: %s", exc)
-        raise HTTPException(status_code=400, detail="Could not decode audio. Send a WAV file.") from None
+    except (sf.LibsndfileError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid WAV audio or capture timing.") from None
 
-    scores, _embeddings, _spectrogram = _state["model"](waveform)
-    scores_np = scores.numpy()  # shape: (num_frames, 521)
-    mean_scores = scores_np.mean(axis=0)  # average across the clip's frames
+    try:
+        scores, _embeddings, _spectrogram = _state["model"](waveform)
+        frames = scores.numpy()
+        class_names, class_buckets = _state["class_names"], _state["class_buckets"]
+        if (
+            frames.ndim != 2 or not len(frames) or frames.shape[1] != len(class_names)
+            or not np.isfinite(frames).all() or np.any((frames < 0) | (frames > 1))
+        ):
+            raise ValueError("Invalid model scores.")
+        # YAMNet's 0.96 s patches span 0.975 s of samples including the
+        # spectrogram edge. Ignore its zero-padded final patch when possible.
+        full_windows = max(1, 1 + (len(waveform) - 15600) // 7680)
+        return summarize_scores(frames[:full_windows], class_names, class_buckets, threshold)
+    except Exception:  # Inference failure affects only this optional clip.
+        raise HTTPException(status_code=503, detail="YAMNet inference unavailable.") from None
 
-    # Per-bucket MAX, not sum: "Ambient Baseline" is a catch-all covering
-    # ~500 of YAMNet's 521 classes, so summing would let it win almost
-    # every time purely from having far more classes to add up, even when
-    # one specific class in a smaller bucket (e.g. "Speech") scored far
-    # higher individually. Max keeps the decision tied to the single
-    # strongest matching class, not bucket size.
-    bucket_top_score = {category: 0.0 for category in CATEGORIES}
-    bucket_top_class = {category: None for category in CATEGORIES}
 
-    for class_idx, score in enumerate(mean_scores):
-        bucket = _state["class_buckets"][class_idx]
-        if float(score) > bucket_top_score[bucket]:
-            bucket_top_score[bucket] = float(score)
-            bucket_top_class[bucket] = _state["class_names"][class_idx]
-
-    winning_category = max(bucket_top_score, key=bucket_top_score.get)
-    confidence = round(bucket_top_score[winning_category], 4)
-
-    return JSONResponse({
-        "category": winning_category,
-        "confidence": confidence,
-        "top_class": bucket_top_class[winning_category]
-    })
+def _wav_capture_timing(raw_bytes: bytes) -> tuple[int, int] | None:
+    """Read the optional firmware 'enrt' RIFF chunk (PCM frames, elapsed µs)."""
+    if len(raw_bytes) < 12 or raw_bytes[:4] != b"RIFF" or raw_bytes[8:12] != b"WAVE":
+        return None
+    riff_end = struct.unpack_from("<I", raw_bytes, 4)[0] + 8
+    if not 12 <= riff_end <= len(raw_bytes):
+        raise ValueError("Truncated RIFF container.")
+    pos = 12
+    timing = None
+    while pos + 8 <= riff_end:
+        chunk_type, size = struct.unpack_from("<4sI", raw_bytes, pos)
+        pos += 8
+        if pos + size > riff_end:
+            raise ValueError("Truncated RIFF chunk.")
+        if chunk_type == b"enrt":
+            if size != 8 or timing is not None:
+                raise ValueError("Invalid capture timing chunk.")
+            timing = struct.unpack_from("<II", raw_bytes, pos)
+        pos += size + (size % 2)
+    return timing
 
 
 def _decode_wav_to_yamnet_input(raw_bytes: bytes) -> np.ndarray:
-    """
-    Decodes a WAV file's bytes into a 1-D float32 waveform in [-1, 1] at
-    YAMNet's required 16kHz mono format. The firmware already records at
-    16kHz mono, so the common case is a straight decode with no resampling.
-    """
-    data, sample_rate = sf.read(io.BytesIO(raw_bytes), dtype="float32")
+    """Return finite, mono float32 at YAMNet's 16 kHz input rate."""
+    with sf.SoundFile(io.BytesIO(raw_bytes)) as wav:
+        if wav.format not in {"WAV", "WAVEX", "RF64"}:
+            raise ValueError("Expected WAV audio.")
+        sample_rate = wav.samplerate
+        input_frames = wav.frames
+        if not 0 < sample_rate <= MAX_WAV_RATE or input_frames * YAMNET_SAMPLE_RATE > MAX_UPLOAD_BYTES * sample_rate:
+            raise ValueError("Decoded audio is too long.")
+        timing = _wav_capture_timing(raw_bytes)
+        duration = Fraction(input_frames, sample_rate)
+        if timing is not None:
+            pcm_frames, elapsed_us = timing
+            if pcm_frames != input_frames or not pcm_frames or not elapsed_us:
+                raise ValueError("Capture timing and WAV length disagree.")
+            duration = Fraction(elapsed_us, 1_000_000)
+            # The firmware writes its observed rate rounded to the nearest Hz.
+            if abs(Fraction(pcm_frames, 1) / duration - sample_rate) > Fraction(1, 2):
+                raise ValueError("Capture timing and WAV rate disagree.")
+        data = wav.read(dtype="float32")
+    if data.size == 0 or len(data) != input_frames or not np.isfinite(data).all():
+        raise ValueError("Empty waveform or non-finite samples.")
 
+    input_channels = 1 if data.ndim == 1 else data.shape[1]
     if data.ndim > 1:
-        data = data.mean(axis=1)  # downmix stereo -> mono
+        data = data.mean(axis=1, dtype=np.float64).astype(np.float32)
 
-    if sample_rate != YAMNET_SAMPLE_RATE:
-        data = _resample_linear(data, sample_rate, YAMNET_SAMPLE_RATE)
-
+    # PCM decoding provides a fixed scale. Clip float WAVs and filter
+    # overshoot to the input range without independently normalizing peaks.
+    np.clip(data, -1.0, 1.0, out=data)
+    exact_target_frames = duration * YAMNET_SAMPLE_RATE
+    if exact_target_frames > MAX_UPLOAD_BYTES:
+        raise ValueError("Decoded audio is too long.")
+    if exact_target_frames != input_frames:
+        ratio = exact_target_frames / input_frames
+        if timing is not None:
+            ratio = ratio.limit_denominator(YAMNET_SAMPLE_RATE)
+        data = resample_poly(data, ratio.numerator, ratio.denominator)[:max(1, round(exact_target_frames))]
+        np.clip(data, -1.0, 1.0, out=data)
+    data = np.ascontiguousarray(data, dtype=np.float32)
+    if AUDIO_INPUT_DIAGNOSTICS:
+        log.info(
+            "Audio input source_hz=%.3f source_frames=%d source_channels=%d timing=%s "
+            "model_hz=%d model_samples=%d model_channels=1 model_dtype=%s",
+            input_frames / duration, input_frames, input_channels,
+            "capture_report" if timing is not None else "header_only",
+            YAMNET_SAMPLE_RATE, len(data), data.dtype,
+        )
     return data
-
-
-def _resample_linear(data: np.ndarray, orig_rate: int, target_rate: int) -> np.ndarray:
-    """
-    Simple linear-interpolation resampler — adequate for feeding YAMNet
-    (which itself works on fairly coarse frames), not audio-quality-grade.
-    Only exercised if a clip arrives at something other than 16kHz; the
-    firmware always records at 16kHz already, so this is a safety net.
-    """
-    if len(data) == 0:
-        return data
-    duration = len(data) / orig_rate
-    target_len = int(round(duration * target_rate))
-    orig_x = np.linspace(0, duration, num=len(data), endpoint=False)
-    target_x = np.linspace(0, duration, num=target_len, endpoint=False)
-    return np.interp(target_x, orig_x, data).astype("float32")

@@ -30,12 +30,12 @@ export function AssignModal({ open, occupant, tables, onClose, onSubmit }) {
   };
 
   const options = [
-    { value: "", label: available.length ? "Select an available table" : "No available tables" },
+    { value: "", label: available.length ? "Select a table" : "No free tables" },
     ...available.map(t => ({ value: String(t.id), label: `Table ${t.table_number}` }))
   ];
 
   return (
-    <Modal open={open} title={`Assign ${occupant?.full_name || "occupant"}`} subtitle="Only tables without an occupant are listed" onClose={onClose}>
+    <Modal open={open} title={`Assign ${occupant?.full_name || "occupant"}`} subtitle="Free tables only" onClose={onClose}>
       <form onSubmit={submit} noValidate>
         <Select label="Table" value={tableId} onChange={setTableId} options={options} />
         {error && <div className="form-error" role="alert">{error}</div>}

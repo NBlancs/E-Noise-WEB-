@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Modal } from "../common/Modal";
 import { Input, Select, Textarea } from "../common/FormFields";
-import { INCIDENT_STATUSES, ML_CATEGORIES, VIOLATION_CATEGORIES } from "../../constants";
+import { GENERAL_NOISE, INCIDENT_STATUSES, INCIDENT_STATUS_LABELS, VIOLATION_CATEGORIES } from "../../constants";
+import { DB_UNIT } from "../../utils/formatting";
 import { fromDatetimeLocal, toDatetimeLocal } from "../../utils/dates";
 
-const EMPTY = { table_id: "", category: VIOLATION_CATEGORIES[0], db_level: "", confidence: "", occurred_at: "", bulb_triggered: "No", status: "CONFIRMED", notes: "" };
+const EMPTY = { table_id: "", category: GENERAL_NOISE, db_level: "", confidence: "", occurred_at: "", bulb_triggered: "No", status: "CONFIRMED", notes: "" };
 
 // Turns an incident from the API into form values (confidence 0.87 -> "87").
 function toForm(incident) {
@@ -83,14 +84,14 @@ export function IncidentModal({ open, tables, initial, onClose, onSubmit }) {
   const tableOptions = [{ value: "", label: "Select a table" }, ...tables.map(t => ({ value: String(t.id), label: `Table ${t.table_number}` }))];
   const categoryOptions = form.status === "CONFIRMED"
     ? VIOLATION_CATEGORIES
-    : [{ value: "", label: "No category" }, ...ML_CATEGORIES];
+    : [{ value: "", label: "No category" }, ...VIOLATION_CATEGORIES];
 
   return (
-    <Modal open={open} title={editing ? `Edit incident #${initial.id}` : "Log incident"} subtitle="Only CONFIRMED incidents count as a violation (strike) for the table's occupant" onClose={onClose}>
+    <Modal open={open} title={editing ? `Edit incident #${initial.id}` : "Log incident"} subtitle="Only confirmed violations count as strikes" onClose={onClose}>
       <form onSubmit={submit} noValidate>
         <div className="form-row">
           <Select label="Table" value={form.table_id} onChange={update("table_id")} options={tableOptions} error={errors.table_id} disabled={editing} />
-          <Select label="Status" value={form.status} onChange={update("status")} options={INCIDENT_STATUSES} />
+          <Select label="Status" value={form.status} onChange={update("status")} options={INCIDENT_STATUSES.map(s => ({ value: s, label: INCIDENT_STATUS_LABELS[s] || s }))} />
         </div>
         <div className="form-row">
           <Select
@@ -99,16 +100,16 @@ export function IncidentModal({ open, tables, initial, onClose, onSubmit }) {
             onChange={update("category")}
             options={categoryOptions}
             error={errors.category}
-            hint={form.status === "CONFIRMED" ? "Only violation sounds can be confirmed." : "Optional for non-confirmed incidents."}
+            hint={form.status === "CONFIRMED" ? "Unclear sound? Use General Noise." : "Optional."}
           />
-          <Input label="dB level" type="number" inputMode="decimal" min="0" max="200" step="0.1" value={form.db_level} onChange={update("db_level")} error={errors.db_level} required />
+          <Input label={DB_UNIT} type="number" inputMode="decimal" min="0" max="200" step="0.1" value={form.db_level} onChange={update("db_level")} error={errors.db_level} required />
         </div>
         <div className="form-row">
-          <Input label="ML confidence (%)" type="number" inputMode="numeric" min="0" max="100" value={form.confidence} onChange={update("confidence")} error={errors.confidence} hint="Optional" />
+          <Input label="Confidence (%)" type="number" inputMode="numeric" min="0" max="100" value={form.confidence} onChange={update("confidence")} error={errors.confidence} hint="Optional" />
           <Input label="Occurred at" type="datetime-local" value={form.occurred_at} onChange={update("occurred_at")} error={errors.occurred_at} />
         </div>
         <Select label="Critical bulb triggered?" value={form.bulb_triggered} onChange={update("bulb_triggered")} options={["No", "Yes"]} />
-        <Textarea label="Notes (optional)" value={form.notes} onChange={update("notes")} error={errors.notes} maxLength={1000} placeholder="e.g. Verbal reminder given to occupant" />
+        <Textarea label="Notes (optional)" value={form.notes} onChange={update("notes")} error={errors.notes} maxLength={1000} placeholder="e.g. Verbal reminder given" />
         {error && <div className="form-error" role="alert">{error}</div>}
         <div className="form-actions">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>

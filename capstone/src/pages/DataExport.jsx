@@ -8,10 +8,10 @@ import { rangeParams } from "../utils/dates";
 import { useToast } from "../context/ToastContext";
 
 const EXPORT_TYPES = [
-  { key: "readings", icon: "ti-file-spreadsheet", iconClass: "ico-g", title: "Noise readings", desc: `Every dB reading from every table. ${READINGS_RETENTION_NOTE}` },
-  { key: "incidents", icon: "ti-file-alert", iconClass: "ico-r", title: "Incident logs", desc: "Incidents with categories, status and notes" },
-  { key: "violations", icon: "ti-file-certificate", iconClass: "ico-b", title: "Occupant violations", desc: "Violation records tied to occupants" },
-  { key: "tables", icon: "ti-file-settings", iconClass: "ico-pu", title: "Table configuration", desc: "Table numbers, node IDs and thresholds" }
+  { key: "readings", icon: "ti-file-spreadsheet", iconClass: "ico-g", title: "Noise readings", desc: `Every reading, every table. ${READINGS_RETENTION_NOTE}` },
+  { key: "incidents", icon: "ti-file-alert", iconClass: "ico-r", title: "Incident logs", desc: "Category, status and notes" },
+  { key: "violations", icon: "ti-file-certificate", iconClass: "ico-b", title: "Occupant violations", desc: "Violations per occupant" },
+  { key: "tables", icon: "ti-file-settings", iconClass: "ico-pu", title: "Table configuration", desc: "Node IDs and thresholds" }
 ];
 
 export default function DataExport() {
@@ -45,10 +45,10 @@ export default function DataExport() {
 
   return (
     <div className="page">
-      <Topbar title="Data Export" subtitle="Download readings, incidents, violations and table settings" />
+      <Topbar title="Data Export" subtitle="Download CSV or JSON files" />
       <div className="two-grid">
         <section className="card">
-          <div className="card-header"><h2 className="card-title">Quick export (CSV, all data)</h2></div>
+          <div className="card-header"><h2 className="card-title">Quick export (CSV)</h2></div>
           {EXPORT_TYPES.map(item => (
             <div className="export-card" key={item.key}>
               <div className={`exp-ico ${item.iconClass}`}><i className={`ti ${item.icon}`} aria-hidden="true" /></div>
@@ -78,7 +78,7 @@ export default function DataExport() {
             onChange={update("table_id")}
             options={[{ value: "", label: "All tables" }, ...tables.map(t => ({ value: String(t.id), label: `Table ${t.table_number}` }))]}
           />
-          <Select label="File format" value={custom.format} onChange={update("format")} options={[{ value: "csv", label: "CSV (Excel, Google Sheets)" }, { value: "json", label: "JSON" }]} />
+          <Select label="File format" value={custom.format} onChange={update("format")} options={[{ value: "csv", label: "CSV" }, { value: "json", label: "JSON" }]} />
           <button type="button" className="btn btn-primary btn-block" disabled={downloading === "custom"} onClick={runCustom}>
             <i className="ti ti-download" /> {downloading === "custom" ? "Preparing..." : "Download"}
           </button>

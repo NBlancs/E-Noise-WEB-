@@ -3,7 +3,7 @@ import { query, runnerFor } from "../config/db.js";
 // Incidents joined with their table number and occupant name, so the API
 // doesn't need extra queries per row.
 const SELECT_WITH_NAMES = `
-  SELECT i.*, t.table_number, o.full_name AS occupant_name
+  SELECT i.*, t.table_number, t.sensor_node_id, o.full_name AS occupant_name
   FROM incidents i
   JOIN tables t ON t.id = i.table_id
   LEFT JOIN occupants o ON o.id = i.occupant_id`;
@@ -25,6 +25,14 @@ export async function findById(id, client) {
   return rows[0] || null;
 }
 
+export async function findAutomatic(tableId, startedAt, client) {
+  const { rows } = await runnerFor(client).query(
+    `${SELECT_WITH_NAMES} WHERE i.table_id = $1 AND i.automatic_streak_started_at = $2`,
+    [tableId, startedAt]
+  );
+  return rows[0] || null;
+}
+
 export async function forTable(tableId) {
   const { rows } = await query(`${SELECT_WITH_NAMES} WHERE i.table_id = $1 ORDER BY i.occurred_at DESC`, [tableId]);
   return rows;
@@ -39,16 +47,17 @@ export async function lastForTable(tableId) {
 }
 
 export async function create(
-  { table_id, occupant_id, category, db_level, confidence, duration_seconds, bulb_triggered, status, notes, occurred_at, filter_reason, top_class, peak_db },
+  { table_id, occupant_id, category, db_level, confidence, duration_seconds, bulb_triggered, status, notes, occurred_at, filter_reason, top_class, peak_db, automatic_streak_started_at },
   client
 ) {
   const { rows } = await runnerFor(client).query(
     `INSERT INTO incidents (table_id, occupant_id, category, db_level, confidence, duration_seconds, bulb_triggered, status, notes, occurred_at,
-                            filter_reason, top_class, peak_db)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                            filter_reason, top_class, peak_db, automatic_streak_started_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+     ON CONFLICT (table_id, automatic_streak_started_at) WHERE automatic_streak_started_at IS NOT NULL DO NOTHING
      RETURNING *`,
     [table_id, occupant_id, category ?? null, db_level, confidence, duration_seconds, bulb_triggered, status, notes, occurred_at,
-      filter_reason ?? null, top_class ?? null, peak_db ?? null]
+      filter_reason ?? null, top_class ?? null, peak_db ?? null, automatic_streak_started_at ?? null]
   );
   return rows[0];
 }
@@ -92,25 +101,17 @@ export async function update(
   return rows[0];
 }
 
-/**
- * A late sound label decided an UNVERIFIED incident (telemetryService.js).
- * Only changes a row that is STILL unverified, so an admin's own review is
- * never overwritten. Returns the updated row, or null.
- */
-export async function resolveUnverified(id, { status, category, confidence, top_class, filter_reason }, client) {
-  const { rows } = await runnerFor(client).query(
+/** Update sound metadata without changing the incident's enforcement status. */
+export async function updateAutomaticSoundLabel(id, { category, confidence, top_class }) {
+  const { rows } = await query(
     `UPDATE incidents
-     SET status = $2, category = $3, confidence = $4, top_class = $5, filter_reason = $6
-     WHERE id = $1 AND status = 'UNVERIFIED'
-     RETURNING *`,
-    [id, status, category ?? null, confidence ?? null, top_class ?? null, filter_reason ?? null]
+     SET category = $2, confidence = $3, top_class = $4
+     WHERE id = $1 AND status = 'CONFIRMED' AND automatic_streak_started_at IS NOT NULL
+       AND ROW(category, confidence, top_class) IS DISTINCT FROM ROW($2, $3::numeric(4, 3), $4)
+     RETURNING id`,
+    [id, category, confidence, top_class]
   );
   return rows[0] || null;
-}
-
-/** The critical bulb was lit for this incident (late label, noise still going). */
-export async function markBulbTriggered(id) {
-  await query("UPDATE incidents SET bulb_triggered = TRUE WHERE id = $1", [id]);
 }
 
 export async function remove(id, client) {

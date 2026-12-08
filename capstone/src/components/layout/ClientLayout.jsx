@@ -3,12 +3,13 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Topbar } from "./Topbar";
 import { LoadingState } from "../common/UiStates";
 import { useAuth } from "../../context/AuthContext";
+import { BrandMark } from "../brand/Brand";
 
 const PAGES = {
-  "/client/dashboard": ["Overview", "Your recent activity and account standing"],
-  "/client/logs": ["My logs", "Table assignments and incidents linked to your account"],
-  "/client/violations": ["My violations", "Confirmed violations connected to your account"],
-  "/client/profile": ["My profile", "Manage your client account"]
+  "/client/dashboard": ["Overview", "Your strikes and recent activity"],
+  "/client/logs": ["My Logs", "Your table sessions and incidents"],
+  "/client/violations": ["My Violations", "Your confirmed violations"],
+  "/client/profile": ["My Profile", "Account and password"]
 };
 
 const LINKS = [
@@ -23,7 +24,7 @@ export default function ClientLayout() {
   const { logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [title, subtitle] = PAGES[location.pathname] || ["Client portal", "Your study hub activity"];
+  const [title, subtitle] = PAGES[location.pathname] || ["Client Portal", ""];
 
   const signOut = async () => {
     await logout();
@@ -34,10 +35,7 @@ export default function ClientLayout() {
     <div className="client-shell">
       <header className="client-header">
         <div className="client-header-inner">
-          <div className="row-inline">
-            <div className="sb-logo"><i className="ti ti-wave-sine" aria-hidden="true" /></div>
-            <div className="sb-name">E-Noise</div>
-          </div>
+          <BrandMark />
           <nav className="client-nav" aria-label="Client navigation">
             {LINKS.map(([to, label, icon]) => (
               <NavLink key={to} to={to} className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>

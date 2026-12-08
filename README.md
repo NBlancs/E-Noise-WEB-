@@ -13,10 +13,10 @@ Project E-Noise is an IoT-based real-time noise monitoring and classification sy
 
 ## Project overview and features
 
-- Shows the current estimated noise level ("dB (est.)") and status for each configured table. Readings are uncalibrated estimates; a per-table offset can match a node to a phone sound-meter app ([`DEFENSE_CHECKLIST.md`](DEFENSE_CHECKLIST.md), section 2).
+- Shows dB (est.) and status for each configured table. An informal phone comparison can help choose per-table software settings. [Defense checklist](DEFENSE_CHECKLIST.md#2-prepare-the-permanent-max4466)
 - Displays each table's LED-style state: green for below warning, yellow for warning, red for critical threshold, and a separate critical indicator when a sustained event is confirmed. Firmware controls an 11-LED array (5 green, 3 yellow, 2 red, and 1 critical indicator) from backend commands.
 - Uses table-specific warning and critical thresholds (defaults 68 / 75 dB, editable per table, warning must stay below critical). An **incident** is recorded when a table stays at or above its critical threshold for its confirmation time (default 10 s); the sound classifier never decides whether an incident is recorded.
-- A **strike** (violation) is given only when the incident's sound label is Loud Conversation, Mobile Phone Noise or Music, or when an admin clicks "Confirm as violation". Without a usable label the incident is "Unverified"; any other sound is "Not a violation". Three strikes within 30 days give a one-week ban (at most one strike per 24 h).
+- A sustained critical reading on an active table creates a **confirmed violation**. YAMNet supplies the sound category when there is reliable evidence; otherwise the record uses **General Noise**. Assigned occupants can receive at most one strike per 24 hours. Three strikes within 30 days give a one-week ban.
 - Provides client accounts. The website opens on the client login; admins sign in at `/admin/login`. Clients register with their name and email, then set a password from the emailed link. Admin accounts use a separate registration flow with an invite code. One email can have both an admin and a client account, each with its own password. Both can change their password in their profile without email; this signs out their other sessions.
 - Includes a web dashboard for live table overview, table monitoring and configuration, thresholds, incidents, occupants, analytics, and exports (CSV and JSON), plus a client portal. Every admin page shows an alert while a sensor node is offline (no reading for 30 s). The site is laid out for phones (360–430 px wide) without zooming.
 - Offers optional sound classification through a prototype-level YAMNet service. It is supplementary and is not required for the core noise display or threshold monitoring. Its output is not validated against a labeled Studify audio dataset.
@@ -24,8 +24,8 @@ Project E-Noise is an IoT-based real-time noise monitoring and classification sy
 ## Architecture
 
 ```text
-ESP32 + MAX9814 microphone, one node per table
-        | MQTT over TLS
+ESP32 + MAX4466 (GPIO34 ADC1) → local ordinary LED bar
+        | MQTT over TLS (raw readings, config, acknowledgment, critical authorization)
         v
 HiveMQ Cloud <---- MQTT ----> Node.js / Express backend
                                   | REST + WebSocket
@@ -36,7 +36,9 @@ HiveMQ Cloud <---- MQTT ----> Node.js / Express backend
                                   +---- optional YAMNet prototype service
 ```
 
-The backend accepts node telemetry on `enoise/<node>/telemetry` and sends LED state on `enoise/<node>/led`. Other topics and payload parsing are defined in [`server/src/mqtt/topics.js`](server/src/mqtt/topics.js). When a table reaches its critical level, the backend asks the node for a 1-second audio clip (and again every 5 s while it stays loud) and forwards it, unstored, to the optional classifier. The label only decides whether a recorded incident earns a strike; labels that arrive late (until 15 s after the noise ends) can still decide an "Unverified" incident. The current default threshold values and LED bands are provisional and should be calibrated for the deployed sensors; see [`docs/CALIBRATION.md`](docs/CALIBRATION.md).
+Firmware 1.7.0 uses its one-second RMS reading and acknowledged MQTT configuration to render the LED bar. It follows server LED counts while its configuration is out of date. The backend applies the same gain and offset to the raw reading and authorizes the critical bulb on `enoise/<node>/led`. Requested two-second WAV clips carry measured timing on the authenticated MQTT connection. YAMNet reports Unclassified when its windows lack a clear result. [MQTT configuration](docs/LED_CONFIGURATION.md) · [MAX4466 wiring](docs/HARDWARE_GUIDE.md) · [Capture verification](docs/YAMNET_CAPTURE.md)
+
+One node with MAX9814 was deployed at Table 1 on Studify's second floor from November 10 to 24, 2026. MAX4466 is the permanent microphone for the defense and subsequent work. The full multi-table installation is planned.
 
 ## Folder structure
 
@@ -80,6 +82,8 @@ npm run db:seed:tables
 
 The table seed creates tables 1–7 as `NODE-001` through `NODE-007`, labeled for Studify's second floor. It does not create accounts or sample activity. `npm run db:seed` is a separate demo-data seed; avoid using it when you do not want demo records.
 
+Apply numbered migrations 001–021 in order before starting the current API. The migrator skips entries already recorded. Migration 019 supports late labels, 020 adds retry-safe persistence keys, and 021 adds LED configuration revisions and acknowledgments. [Deployment checklist](DEPLOY_CHECKLIST.md)
+
 ### 2. Backend
 
 In `server/.env`, configure at least `DATABASE_URL`. Copy `server/.env.example` to that path if you have not already done so. Start the API:
@@ -115,7 +119,7 @@ Vite serves the app at `http://127.0.0.1:5173` by default. `/` is the client log
 
 The backend can use HiveMQ Cloud by setting the broker variables below. The sensor firmware expects its own `secrets.h`, copied from `firmware/enoise_node/secrets.example.h`, with Wi-Fi, node ID, broker, and CA certificate settings. `secrets.h` should not be committed. Compile with Arduino CLI using the command in the firmware source or Arduino IDE; PubSubClient 2.8 and ArduinoJson 7 are required. See [`docs/HARDWARE_GUIDE.md`](docs/HARDWARE_GUIDE.md).
 
-The YAMNet service can run separately from the backend. See [`ml-service/README.md`](ml-service/README.md) for Python dependencies and its launch command. It is not needed to run the web app or display threshold-based table levels. With classification unavailable, incidents are still recorded, as "Unverified": no strike until an admin confirms one.
+The YAMNet service runs separately from the backend. During a classifier outage, sustained critical readings still produce General Noise violations. See [`ml-service/README.md`](ml-service/README.md) for Python dependencies and the launch command.
 
 The local simulator can exercise MQTT and backend flows without physical nodes. Its commands and setup are documented in [`tools/simulator/README.md`](tools/simulator/README.md); available npm scripts are `broker`, `mock-ml`, `node`, `watch`, and `scenarios` in `tools/simulator/package.json`.
 
@@ -125,7 +129,7 @@ Variable names only are listed here; do not put real credentials in this README.
 
 ### Backend (`server/.env`)
 
-`NODE_ENV`, `PORT`, `CORS_ORIGIN`, `CLIENT_URL`, `SENSOR_STALE_SECONDS`, `VIOLATION_RETENTION_DAYS`, `NOISE_READINGS_RETENTION_DAYS`, `MIN_CONFIDENCE`, `VIOLATION_COOLDOWN_SECONDS`, `STRIKE_COOLDOWN_HOURS`, `DEFAULT_WARNING_THRESHOLD`, `DEFAULT_CRITICAL_THRESHOLD`, `LED_GREEN_FLOOR_DB`, `LED_RED_STEP_DB`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `ADMIN_JWT_EXPIRES_IN`, `ADMIN_SIGNUP_CODE`, `DATABASE_URL`, `TEST_DATABASE_URL`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_CLIENT_EMAIL`, `SEED_CLIENT_PASSWORD`, `EMAIL_PROVIDER`, `EMAIL_FROM`, `BREVO_API_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `HIVEMQ_HOST`, `HIVEMQ_PORT`, `HIVEMQ_USERNAME`, `HIVEMQ_PASSWORD`, `MQTT_PROTOCOL`, `ML_SERVICE_URL`, `ML_API_KEY`.
+`NODE_ENV`, `PORT`, `CORS_ORIGIN`, `CLIENT_URL`, `SENSOR_STALE_SECONDS`, `VIOLATION_RETENTION_DAYS`, `NOISE_READINGS_RETENTION_DAYS`, `MIN_CONFIDENCE`, `VIOLATION_COOLDOWN_SECONDS`, `AUDIO_REQUEST_COOLDOWN_SECONDS`, `AUDIO_FRESH_READING_SECONDS`, `AUDIO_PENDING_TIMEOUT_SECONDS`, `MAX_STRIKES_PER_DAY`, `STRIKE_COOLDOWN_HOURS`, `DEFAULT_WARNING_THRESHOLD`, `DEFAULT_CRITICAL_THRESHOLD`, `LED_GREEN_FLOOR_DB`, `LED_RED_STEP_DB`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `ADMIN_JWT_EXPIRES_IN`, `ADMIN_SIGNUP_CODE`, `DATABASE_URL`, `TEST_DATABASE_URL`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_CLIENT_EMAIL`, `SEED_CLIENT_PASSWORD`, `EMAIL_PROVIDER`, `EMAIL_FROM`, `BREVO_API_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `HIVEMQ_HOST`, `HIVEMQ_PORT`, `HIVEMQ_USERNAME`, `HIVEMQ_PASSWORD`, `MQTT_PROTOCOL`, `ML_SERVICE_URL`, `ML_API_KEY`.
 
 ### Frontend (`capstone/.env`)
 
@@ -141,14 +145,14 @@ Variable names only are listed here; do not put real credentials in this README.
 
 - Express API, PostgreSQL migrations and table/account seed scripts.
 - React admin dashboard and client portal, including email-based client verification and email/password account setup.
-- MQTT ingestion, table status and thresholds, per-table LED state, WebSocket updates (one socket per browser tab), incident handling with late sound labels, offline-node alerts, and persistence of readings and account activity. Database migrations 001–019.
-- ESP32 firmware 1.2.0 for MAX9814 level sampling, MQTT communication, and backend-directed LED control (LEDs off after 30 s without MQTT, NTP retry, watchdog). Firmware 1.2.0 compiles; it is not yet tested on real hardware. The firmware and a virtual-node simulator are present in the repository; this alone does not confirm that all planned physical nodes are installed at Studify.
+- MQTT ingestion, table status and thresholds, WebSocket updates, Option A with late labels, and retry-safe persistence. Database migrations 001–021.
+- ESP32 firmware 1.7.0 targets MAX4466 with ADC headroom diagnostics, compatibility with backend LED counts, and backend critical authorization. The two-second capture build still needs an on-device calibration and upload check.
 - Optional FastAPI/YAMNet classification service. This is a prototype supplementary feature, not a validated classifier or core dependency.
 
 ### Planned or requiring field work
 
 - Physical installation and verification of a sensor node at each of the approximately seven second-floor tables: TODO confirm deployment status.
-- Calibration of each deployed sensor against a reference meter and validation of threshold settings at Studify; current default values are provisional.
+- Physical MAX4466 validation and an informal consistency comparison at Studify. The default thresholds are provisional.
 - Collection of labeled Studify recordings and evaluation or improvement of the YAMNet category mapping. No accuracy claim is currently supported by the repository.
 - Confirmation of final team, adviser, and collaborator names for this README. TODO add names when verified.
 
@@ -163,7 +167,8 @@ TODO: The existing repository README did not identify team members, adviser, or 
 - [Production update steps](docs/PRODUCTION_UPDATE.md)
 - [Code walkthrough](CODE_WALKTHROUGH.md)
 - [Hardware guide](docs/HARDWARE_GUIDE.md)
-- [Calibration guide](docs/CALIBRATION.md)
+- [MAX4466 sound-level adjustment and bench procedure](docs/CALIBRATION.md)
+- [Phase 8 integration results](docs/PHASE_8_INTEGRATION.md) and [final demonstration sequence](DEMO_DAY_CHECKLIST.md)
 - [Deployment checklist](DEPLOY_CHECKLIST.md)
 - [Simulator guide](tools/simulator/README.md)
 - [ML service notes](ml-service/README.md)

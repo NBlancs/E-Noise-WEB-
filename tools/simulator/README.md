@@ -63,12 +63,11 @@ The runner sets one test-only shortcut: `VIOLATION_COOLDOWN_SECONDS=3`, instead 
 120 s, so that tables can be reused quickly. It uses the real offline timeout
 (`SENSOR_STALE_SECONDS=30`).
 
-What the scenarios check (the incident rule since `defense-fixes`): an incident
-is recorded when a table stays at or above critical for 10 s, whatever the
-classifier says; the label only decides the strike (S3, S4a/b violation; S5d/e
-"not a violation"; S5f, S6 "Unverified"; S6b a late label turns an Unverified
-incident into a violation; S6 an admin confirms one by hand). S4c: an 8 s phone
-ring is no incident any more (the 4 s phone shortcut was removed).
+The scenarios run the actual API, database, MQTT broker, and dashboard event
+stream with fixture audio labels. Sustained critical readings confirm violations,
+including S5d/e (impact and ambient noise) and S5f/S6 (General Noise). S6b checks
+that a late label describes the same violation. S4c verifies that an eight-second
+ring is below the configured ten-second confirmation duration.
 
 ## Run it by hand (for a demo)
 

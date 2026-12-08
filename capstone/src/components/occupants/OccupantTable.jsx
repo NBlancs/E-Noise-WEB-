@@ -23,7 +23,7 @@ export function OccupantTable({ occupants, onAssign, onRelease, onEdit, onDelete
           {o.status === "BANNED"
             ? <span className="badge badge-crit" title={`Ban ends ${formatDate(o.ban_until)}`}>BANNED until {formatDate(o.ban_until)}</span>
             : <span className="badge badge-safe">ACTIVE</span>}
-          {!o.account_ready && <span className="badge badge-neu" title="Hasn't verified their email and set a password yet">Unverified</span>}
+          {!o.account_ready && <span className="badge badge-neu" title="Email not verified yet">Unverified</span>}
         </div>
       )
     },
@@ -52,7 +52,7 @@ export function OccupantTable({ occupants, onAssign, onRelease, onEdit, onDelete
                 className="btn btn-sm"
                 onClick={() => onAssign(o)}
                 disabled={o.status === "BANNED" || !o.account_ready}
-                title={!o.account_ready ? "This occupant hasn't finished setting up their account." : undefined}
+                title={!o.account_ready ? "Account setup not finished" : undefined}
               >
                 Assign
               </button>

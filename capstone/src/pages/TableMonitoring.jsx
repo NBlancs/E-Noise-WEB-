@@ -15,6 +15,7 @@ import { tablesApi } from "../services/tables";
 import { formatDb, formatDateTime, formatTime, levelLabel, tableLabel, DB_UNIT } from "../utils/formatting";
 import { READINGS_RETENTION_NOTE, STALE_AFTER_SECONDS } from "../constants";
 import { rangeParams } from "../utils/dates";
+import { useDemoTable } from "../demo/demoMode";
 
 export default function TableMonitoring() {
   const { id } = useParams();
@@ -31,7 +32,7 @@ export default function TableMonitoring() {
 
   return (
     <div className="page">
-      <Topbar title="Table Monitoring" subtitle="One table in detail: sensor, LEDs, classification and today's trend">
+      <Topbar title="Table Monitoring" subtitle="Live detail for one table">
         <MlServiceBadge status={systemStatus} />
       </Topbar>
 
@@ -41,7 +42,7 @@ export default function TableMonitoring() {
         data={tables}
         isEmpty={d => !d.length}
         onRetry={tablesQuery.reload}
-        emptyProps={{ icon: "ti-table", title: "No tables configured yet", subtitle: "Add tables under Table Configuration first." }}
+        emptyProps={{ icon: "ti-table", title: "No tables yet", subtitle: "Add one in Table Configuration." }}
       >
         {list => (
           <div className="tabs" role="tablist" aria-label="Tables">
@@ -65,6 +66,8 @@ function TableDetail({ id }) {
   const tableQuery = useTable(id);
   const readingsQuery = useTableReadings(id, readingParams);
   const now = useTick();
+  // Demo mode (off by default): Tables 3-7 show sample readings.
+  const table = useDemoTable(tableQuery.data?.table);
 
   // Live: table:update events are merged straight into the table state.
   // The chart is re-fetched once a minute (and on connect), not per reading.
@@ -85,10 +88,9 @@ function TableDetail({ id }) {
   if (tableQuery.loading && !tableQuery.data) return <LoadingState label="Loading table..." />;
   if (tableQuery.error) {
     return tableQuery.error.status === 404
-      ? <EmptyState icon="ti-table-off" title="Table not found" subtitle="It may have been deleted. Pick another table above." />
+      ? <EmptyState icon="ti-table-off" title="Table not found" subtitle="Pick another table above." />
       : <ErrorState message={tableQuery.error.message} onRetry={tableQuery.reload} />;
   }
-  const table = tableQuery.data?.table;
   if (!table) return null;
   const readings = readingsQuery.data?.readings ?? [];
   const loud = table.status === "CRITICAL";
@@ -107,13 +109,14 @@ function TableDetail({ id }) {
             </div>
             <div className="row-inline">
               {violation && <span className="badge badge-crit"><i className="ti ti-alert-octagon" aria-hidden="true" /> VIOLATION</span>}
+              {table.demo && <span className="badge badge-demo">Demo data</span>}
               {table.is_online && <span className={`badge ${STATUS_BADGE[table.status]}`}>{levelLabel(table.status)}</span>}
-              <span className={`badge ${table.is_online ? "badge-safe" : "badge-neu"}`}>{table.is_online ? "Online" : "Offline"}</span>
-              {table.configured_status === "PAUSED" && <span className="badge badge-neu">Paused</span>}
+              <span className={`badge ${table.is_online ? "badge-safe" : "badge-neu"}`}>{table.is_online ? "ONLINE" : "OFFLINE"}</span>
+              {table.configured_status === "PAUSED" && <span className="badge badge-neu">PAUSED</span>}
             </div>
           </div>
           {table.is_monitoring && <ConfirmationProgress table={table} />}
-          {stale && <div className="alert alert-info" role="status">No data for {silentFor}s. The sensor is online but hasn't sent a reading.</div>}
+          {stale && <div className="alert alert-info" role="status">No data for {silentFor} s.</div>}
           <LedArray ledState={table.led_state} large stale={stale || !table.is_online} />
           <div className="stat-grid">
             <div className="mini-stat"><div className="mini-label">{table.is_online ? "Now" : "Last reading"}</div><div className={`mini-value ${stale ? "is-stale" : ""}`}>{formatDb(table.current_db)}</div><div className="mini-unit">{DB_UNIT}</div></div>
@@ -121,31 +124,31 @@ function TableDetail({ id }) {
             <div className="mini-stat"><div className="mini-label">24h peak</div><div className="mini-value">{formatDb(table.peak_db)}</div><div className="mini-unit">{DB_UNIT}</div></div>
           </div>
           <div className="muted-small">
-            Thresholds: warning {table.warning_threshold} {DB_UNIT}, critical {table.critical_threshold} {DB_UNIT}; an incident is recorded after {table.confirmation_seconds}s at or above critical.
-            Last seen {table.sensor_status?.last_seen ? formatDateTime(table.sensor_status.last_seen) : "never"}.
+            Warning {table.warning_threshold} · Critical {table.critical_threshold} {DB_UNIT} · Confirm after {table.confirmation_seconds} s
+            {" · "}Last seen {table.sensor_status?.last_seen ? formatDateTime(table.sensor_status.last_seen) : "never"}
             {table.sensor_status?.raw_db != null && (table.calibration_offset_db !== 0 || table.calibration_gain !== 1) && (
-              <> Node sent {formatDb(table.sensor_status.raw_db)} {DB_UNIT} before the offset (x{table.calibration_gain} {table.calibration_offset_db >= 0 ? "+" : ""}{table.calibration_offset_db} dB).</>
+              <> · Raw {formatDb(table.sensor_status.raw_db)} {DB_UNIT} (x{table.calibration_gain} {table.calibration_offset_db >= 0 ? "+" : ""}{table.calibration_offset_db} dB)</>
             )}
-            {table.sensor_status?.firmware_version && <> Firmware {table.sensor_status.firmware_version}.</>}
-            {table.cooldown_until && <> Cooldown until {formatTime(table.cooldown_until)}.</>}
+            {table.sensor_status?.firmware_version && <> · Firmware {table.sensor_status.firmware_version}</>}
+            {table.cooldown_until && <> · Cooldown until {formatTime(table.cooldown_until)}</>}
           </div>
         </section>
 
         <section className="card stack">
-          <h2 className="card-title">Occupant and classification</h2>
+          <h2 className="card-title">Occupant and sound</h2>
           <ClassificationChip classification={table.classification} confidence={table.confidence} critical={loud} />
           <div className="divider" />
           <div>{table.occupant ? <>Assigned to <strong>{table.occupant.full_name}</strong></> : <span className="muted">No occupant assigned</span>}</div>
-          <div className={table.violation_count > 0 ? "alert-text" : "muted-small"}>{table.violation_count} violation(s) on record for this occupant</div>
-          {table.last_incident_at && <div className="muted-small">Last incident at this table: {formatDateTime(table.last_incident_at)}</div>}
+          <div className={table.violation_count > 0 ? "alert-text" : "muted-small"}>{table.violation_count} violation{table.violation_count === 1 ? "" : "s"} on record</div>
+          {table.last_incident_at && <div className="muted-small">Last incident: {formatDateTime(table.last_incident_at)}</div>}
         </section>
       </div>
 
       <section className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Noise today (1-minute averages)</h2>
-            <div className="card-sub">{READINGS_RETENTION_NOTE} Chart refreshes every minute.</div>
+            <h2 className="card-title">Noise today</h2>
+            <div className="card-sub">1-minute averages · {READINGS_RETENTION_NOTE}</div>
           </div>
         </div>
         <AsyncSection
@@ -154,13 +157,13 @@ function TableDetail({ id }) {
           data={readings}
           isEmpty={d => !d.length}
           onRetry={readingsQuery.reload}
-          emptyProps={{ icon: "ti-chart-line", title: "No readings today", subtitle: "Readings appear here once the sensor sends data." }}
+          emptyProps={{ icon: "ti-chart-line", title: "No readings today" }}
         >
           {data => (
             <NoiseTrendChart
               height="tall"
               labels={data.map(r => formatTime(r.recorded_at).replace(/:\d\d(?=\s|$)/, ""))}
-              series={[{ label: tableLabel(table), values: data.map(r => r.db_level), color: "#0f6e56" }]}
+              series={[{ label: tableLabel(table), values: data.map(r => r.db_level), color: "#2E7D5B" }]}
             />
           )}
         </AsyncSection>

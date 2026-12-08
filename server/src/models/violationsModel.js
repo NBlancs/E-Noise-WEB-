@@ -29,6 +29,16 @@ export async function countStrikes(occupantId, windowDays, client) {
   return rows[0].count;
 }
 
+/** Violations for an occupant in the last `hours` hours (daily strike cap). */
+export async function countRecent(occupantId, hours, client) {
+  const { rows } = await runnerFor(client).query(
+    `SELECT COUNT(*)::int AS count FROM violations
+     WHERE occupant_id = $1 AND created_at > clock_timestamp() - make_interval(hours => $2)`,
+    [occupantId, hours]
+  );
+  return rows[0].count;
+}
+
 /**
  * Whether the occupant already earned a strike for the same violation
  * category within the last `hours` hours (per-category strike cooldown).

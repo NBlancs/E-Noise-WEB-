@@ -1,4 +1,4 @@
-import { query } from "../config/db.js";
+import { query, runnerFor } from "../config/db.js";
 import { env } from "../config/env.js";
 import { ML_UNCLASSIFIED } from "../data/constants.js";
 
@@ -45,7 +45,8 @@ export async function createForTable(tableId) {
 export async function setOnline(tableId, isOnline, { touchLastSeen = true } = {}) {
   const { rows } = await query(
     `UPDATE sensor_status
-     SET is_online = $2, last_seen = CASE WHEN $3 THEN NOW() ELSE last_seen END, updated_at = NOW()
+     SET is_online = $2, last_seen = CASE WHEN $3 THEN NOW() ELSE last_seen END,
+         applied_led_config_version = CASE WHEN $3 THEN NULL ELSE applied_led_config_version END, updated_at = NOW()
      WHERE table_id = $1 RETURNING *`,
     [tableId, isOnline, touchLastSeen]
   );
@@ -59,19 +60,28 @@ export async function setOnline(tableId, isOnline, { touchLastSeen = true } = {}
 // Classification: the firmware doesn't send one, so a missing value keeps
 // the last ML result instead of wiping it. When the table is quiet again
 // (clearClassification), the old label is cleared.
-export async function recordTelemetry(tableId, { current_db, raw_db, firmware_version, classification, confidence, clearClassification, seenAt }) {
+export async function recordTelemetry(tableId, { current_db, raw_db, firmware_version, classification, confidence, clearClassification, seenAt, configVersion }) {
   const { rows } = await query(
     `UPDATE sensor_status
      SET is_online = TRUE, last_seen = $6, current_db = $2, raw_db = $7,
          firmware_version = COALESCE($8, firmware_version),
          classification = CASE WHEN $5 THEN NULL WHEN $3::text IS NOT NULL THEN $3 ELSE classification END,
          confidence = CASE WHEN $5 THEN NULL WHEN $3::text IS NOT NULL THEN $4 ELSE confidence END,
-         updated_at = NOW()
+         applied_led_config_version = $9, updated_at = NOW()
      WHERE table_id = $1
      RETURNING *`,
-    [tableId, current_db, classification ?? null, confidence ?? null, Boolean(clearClassification), seenAt, raw_db ?? current_db, firmware_version ?? null]
+    [tableId, current_db, classification ?? null, confidence ?? null, Boolean(clearClassification), seenAt,
+      raw_db ?? current_db, firmware_version ?? null, configVersion ?? null]
   );
   return rows[0] || null;
+}
+
+export async function recordLedConfigAck(tableId, version) {
+  await query(
+    `UPDATE sensor_status SET applied_led_config_version = $2
+     WHERE table_id = $1 AND is_online AND applied_led_config_version IS DISTINCT FROM $2`,
+    [tableId, version]
+  );
 }
 
 // ---- Loud-streak state (used by telemetryService's confirmation engine) ----
@@ -80,15 +90,15 @@ export async function recordTelemetry(tableId, { current_db, raw_db, firmware_ve
 
 // Starts a new streak at `since` with an empty label list. An older incident
 // still waiting for a late label stops waiting.
-export async function startStreak(tableId, since, dbLevel) {
+export async function startStreak(tableId, since, dbLevel, rule) {
   const { rows } = await query(
     `UPDATE sensor_status
-     SET monitoring_since = $2, last_loud_at = $2, peak_db = $3, streak_labels = '[]'::jsonb,
+     SET monitoring_since = $2, last_loud_at = $2, peak_db = $3, monitoring_rule = $4, streak_labels = '[]'::jsonb,
          led_critical = FALSE, active_incident_id = NULL,
-         label_incident_id = NULL, label_until = NULL, updated_at = NOW()
+         label_incident_id = NULL, label_until = NULL, last_audio_requested_at = NULL, updated_at = NOW()
      WHERE table_id = $1
      RETURNING *`,
-    [tableId, since, dbLevel]
+    [tableId, since, dbLevel, rule]
   );
   return rows[0] || null;
 }
@@ -107,24 +117,23 @@ export async function continueStreak(tableId, at, dbLevel) {
 
 // The streak was decided while it was still going: remember the incident
 // (so the same streak can't create a second one) and the bulb state.
-export async function markStreakDecided(tableId, incidentId, ledCritical) {
-  const { rows } = await query(
+export async function markStreakDecided(tableId, incidentId, ledCritical, startedAt, client) {
+  const { rows } = await runnerFor(client).query(
     `UPDATE sensor_status SET active_incident_id = $2, led_critical = $3, updated_at = NOW()
-     WHERE table_id = $1 RETURNING *`,
-    [tableId, incidentId, Boolean(ledCritical)]
+     WHERE table_id = $1 AND monitoring_since = $4 RETURNING *`,
+    [tableId, incidentId, Boolean(ledCritical), startedAt]
   );
   return rows[0] || null;
 }
 
 // The streak is over (quiet, dropout, or decided after it ended). Clears
 // all streak state and the bulb. cooldownUntil (or null to keep the
-// current value) blocks new streaks until then. If an UNVERIFIED incident
-// is waiting for a late label, its labels are kept and it keeps waiting
-// until labelUntil.
-export async function endStreak(tableId, { cooldownUntil = null, labelUntil = null } = {}) {
-  const { rows } = await query(
+// current value) blocks new streaks until then. An incident waiting for
+// sound metadata keeps its labels until labelUntil.
+export async function endStreak(tableId, { cooldownUntil = null, labelUntil = null } = {}, client) {
+  const { rows } = await runnerFor(client).query(
     `UPDATE sensor_status
-     SET monitoring_since = NULL, last_loud_at = NULL, peak_db = NULL,
+     SET monitoring_since = NULL, last_loud_at = NULL, peak_db = NULL, monitoring_rule = NULL,
          streak_labels = CASE WHEN label_incident_id IS NOT NULL THEN streak_labels ELSE '[]'::jsonb END,
          label_until = CASE WHEN label_incident_id IS NOT NULL AND label_until IS NULL THEN $3::timestamptz ELSE label_until END,
          led_critical = FALSE, active_incident_id = NULL,
@@ -136,10 +145,10 @@ export async function endStreak(tableId, { cooldownUntil = null, labelUntil = nu
   return rows[0] || null;
 }
 
-// An UNVERIFIED incident waits for a late label. labelUntil null = while
+// An incident waits for sound metadata. labelUntil null = while
 // its streak lasts (endStreak sets the end of the wait).
-export async function setLabelPending(tableId, incidentId, labelUntil = null) {
-  const { rows } = await query(
+export async function setLabelPending(tableId, incidentId, labelUntil = null, client) {
+  const { rows } = await runnerFor(client).query(
     `UPDATE sensor_status SET label_incident_id = $2, label_until = $3, updated_at = NOW()
      WHERE table_id = $1 RETURNING *`,
     [tableId, incidentId, labelUntil]
@@ -148,8 +157,8 @@ export async function setLabelPending(tableId, incidentId, labelUntil = null) {
 }
 
 // The waiting incident got its label (or no longer needs one).
-export async function clearLabelPending(tableId, incidentId) {
-  await query(
+export async function clearLabelPending(tableId, incidentId, client) {
+  await runnerFor(client).query(
     `UPDATE sensor_status
      SET label_incident_id = NULL, label_until = NULL,
          streak_labels = CASE WHEN monitoring_since IS NULL THEN '[]'::jsonb ELSE streak_labels END,
@@ -159,14 +168,14 @@ export async function clearLabelPending(tableId, incidentId) {
   );
 }
 
-// A late label confirmed the incident of the streak that is STILL going:
-// light the bulb. Does nothing if that streak already ended (returns null).
-export async function lightBulbIfStillLoud(tableId, incidentId) {
-  const { rows } = await query(
-    `UPDATE sensor_status SET led_critical = TRUE, updated_at = NOW()
-     WHERE table_id = $1 AND active_incident_id = $2 AND monitoring_since IS NOT NULL AND is_online
-     RETURNING *`,
-    [tableId, incidentId]
+// An admin removed the violation while its monitored streak was still live.
+export async function revokeIncidentBulb(incidentId, client) {
+  const { rows } = await runnerFor(client).query(
+    `UPDATE sensor_status s SET led_critical = FALSE, updated_at = NOW()
+     FROM tables t
+     WHERE s.table_id = t.id AND s.active_incident_id = $1 AND s.led_critical
+     RETURNING s.current_db, s.applied_led_config_version, row_to_json(t) AS table_config`,
+    [incidentId]
   );
   return rows[0] || null;
 }
@@ -184,22 +193,25 @@ export async function markAudioRequested(tableId, at = new Date().toISOString())
 
 /**
  * Stores an ML result. The label is shown on the dashboard, and it is
- * appended to streak_labels while a streak is running or an UNVERIFIED
- * incident is still waiting for a late label, in the same UPDATE, so two
- * clips finishing at the same moment can't overwrite each other.
+ * appended to the last five clips for an active streak or an incident
+ * waiting for metadata. The request check guards against a stale result
+ * arriving after a new streak has started.
  */
-export async function appendStreakLabel(tableId, { category, confidence, top_class, at }) {
+export async function appendStreakLabel(tableId, { category, confidence, top_class, at }, requestedAt) {
   const label = JSON.stringify([{ category, confidence, top_class: top_class ?? null, at }]);
+  const displayCategory = category === ML_UNCLASSIFIED ? null : category;
   const { rows } = await query(
     `UPDATE sensor_status
      SET classification = $2, confidence = $3,
          streak_labels = CASE WHEN monitoring_since IS NOT NULL
                                 OR (label_incident_id IS NOT NULL AND (label_until IS NULL OR label_until >= $5::timestamptz))
-                              THEN streak_labels || $4::jsonb ELSE streak_labels END,
+                              THEN (CASE WHEN jsonb_array_length(streak_labels) >= 5
+                                         THEN jsonb_path_query_array(streak_labels, '$[last - 3 to last]')
+                                         ELSE streak_labels END) || $4::jsonb ELSE streak_labels END,
          updated_at = NOW()
-     WHERE table_id = $1
+     WHERE table_id = $1 AND ($6::timestamptz IS NULL OR last_audio_requested_at = $6)
      RETURNING *`,
-    [tableId, category === ML_UNCLASSIFIED ? null : category, confidence, label, at]
+    [tableId, displayCategory, confidence, label, at, requestedAt ?? null]
   );
   return rows[0] || null;
 }

@@ -92,6 +92,7 @@ export function startMockMl({ port = 8001, host = "127.0.0.1", label = "quiet", 
 
   return new Promise(resolve =>
     server.listen(port, host, () => {
+      port = server.address().port;
       log(`[mock-ml] listening on http://${host}:${port} (default label "${label}")`);
       resolve({
         url: `http://${host}:${port}`,

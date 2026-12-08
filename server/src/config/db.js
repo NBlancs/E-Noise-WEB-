@@ -1,6 +1,7 @@
 import pg from "pg";
 import { env } from "./env.js";
 import { pgConfig } from "./dbConfig.js";
+import { timeDatabase } from "../services/latencyTrace.js";
 
 const { Pool } = pg;
 
@@ -29,7 +30,7 @@ pool.on("error", err => {
 
 /** Run a single parameterized query against the pool. */
 export function query(text, params) {
-  return pool.query(text, params);
+  return timeDatabase(text, () => pool.query(text, params));
 }
 
 /**
@@ -37,7 +38,8 @@ export function query(text, params) {
  * (withTransaction) they must use that client, otherwise the pool.
  */
 export function runnerFor(client) {
-  return client || { query };
+  if (!client) return { query };
+  return { query: (text, params) => timeDatabase(text, () => client.query(text, params)) };
 }
 
 /**
@@ -47,16 +49,22 @@ export function runnerFor(client) {
  * violation + occupant ban).
  */
 export async function withTransaction(fn) {
-  const client = await pool.connect();
+  const client = await timeDatabase("POOL_CONNECT", () => pool.connect());
+  const runner = runnerFor(client);
+  let rollbackError;
   try {
-    await client.query("BEGIN");
+    await runner.query("BEGIN");
     const result = await fn(client);
-    await client.query("COMMIT");
+    await runner.query("COMMIT");
     return result;
   } catch (err) {
-    await client.query("ROLLBACK");
+    try {
+      await runner.query("ROLLBACK");
+    } catch (rollbackFailure) {
+      rollbackError = rollbackFailure;
+    }
     throw err;
   } finally {
-    client.release();
+    client.release(rollbackError);
   }
 }

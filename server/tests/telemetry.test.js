@@ -1,11 +1,11 @@
 // MQTT payload parsing and the confirmation engine: an incident is recorded
-// from the dB level + confirmation time alone; labels only decide the strike (no
+// from the dB level + confirmation time alone; labels describe the sound (no
 // broker needed: the service functions are called directly and MQTT
 // publishing is a no-op). Time is passed in explicitly ({ now }), so the
 // tests simulate seconds without sleeping.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { resetDatabase, closeDatabase, createTable, createOccupant, query } from "./helpers.js";
+import { api, bearer, createAdmin, resetDatabase, closeDatabase, createTable, createOccupant, query } from "./helpers.js";
 import { startFakeMl, fakeWav } from "./fake-ml.js";
 import { parseTelemetry, parseStatus, nodeIdFromTopic, isLikelyWav, buildLedPayload } from "../src/mqtt/topics.js";
 import { ingestTelemetry, ingestStatus, ingestAudioClip } from "../src/services/telemetryService.js";
@@ -15,6 +15,7 @@ import { computeLedCounts } from "../src/utils/ledLogic.js";
 import { env } from "../src/config/env.js";
 import { checkMlHealth, resetMlHealth } from "../src/services/mlClient.js";
 import { runInNodeQueue } from "../src/services/nodeQueue.js";
+import { createAutomaticIncident } from "../src/services/incidentsService.js";
 
 let fakeMl;
 const DEAD_ML = "http://127.0.0.1:9";
@@ -36,9 +37,9 @@ const T0 = Date.now() - 60 * 60 * 1000; // an hour ago, so simulated time never 
 const at = seconds => new Date(T0 + seconds * 1000);
 let nodeCounter = 0;
 
-async function setup({ confirmation_seconds = 10, occupant = true, status } = {}) {
+async function setup({ confirmation_seconds = 10, critical_threshold = 60, occupant = true, status } = {}) {
   const node = `NODE-E${++nodeCounter}`;
-  const table = await createTable({ sensor_node_id: node, confirmation_seconds });
+  const table = await createTable({ sensor_node_id: node, confirmation_seconds, critical_threshold });
   if (status) await query("UPDATE tables SET status = $2 WHERE id = $1", [table.id, status]);
   let o = null;
   if (occupant) {
@@ -92,6 +93,88 @@ test("LED counts follow the thresholds (provisional band edges)", () => {
   assert.equal(computeLedCounts(49, { warning_threshold: 50, critical_threshold: 60 }).green, 5);
 });
 
+test("MQTT telemetry sequence and boot identity round-trip in the LED payload", () => {
+  for (const seq of [1, 0xffffffff]) {
+    const command = JSON.parse(buildLedPayload(parseTelemetry(Buffer.from(JSON.stringify({
+      db_level: 62.4, seq, boot_id: "001ab2cd"
+    })))));
+    assert.equal(command.seq, seq);
+    assert.equal(command.boot_id, "001ab2cd");
+  }
+  for (const seq of [0, -1, 1.5, "1", 0x100000000]) {
+    const parsed = parseTelemetry(Buffer.from(JSON.stringify({ db_level: 62.4, seq, boot_id: "001ab2cd" })));
+    assert.equal(parsed.seq, undefined);
+    assert.equal(parsed.boot_id, undefined);
+    assert.equal(parsed.db_level, 62.4);
+  }
+  const parsed = parseTelemetry(Buffer.from('{"db_level":62.4,"seq":12,"boot_id":"invalid"}'));
+  assert.equal(parsed.seq, 12);
+  assert.equal(parsed.boot_id, undefined);
+});
+
+test("the incident, strike and streak decision retry together and reuse the immutable streak key", async () => {
+  const s = await setup({ confirmation_seconds: 1 });
+  await s.reading(0, 70);
+  await s.label(0, "Loud Conversation");
+  await query("CREATE SEQUENCE decision_attempt");
+  await query(`CREATE FUNCTION retry_decision() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.active_incident_id IS NOT NULL AND nextval('decision_attempt') < 3 THEN
+        RAISE SQLSTATE '40001' USING MESSAGE = 'Retry the entire decision';
+      END IF;
+      RETURN NEW;
+    END
+  $$`);
+  await query("CREATE TRIGGER retry_decision BEFORE UPDATE OF active_incident_id ON sensor_status FOR EACH ROW EXECUTE FUNCTION retry_decision()");
+  try {
+    await s.reading(1, 70);
+  } finally {
+    await query("DROP TRIGGER retry_decision ON sensor_status");
+    await query("DROP FUNCTION retry_decision()");
+  }
+  assert.equal(Number((await query("SELECT last_value FROM decision_attempt")).rows[0].last_value), 3);
+  const [incident] = await incidents(s.table.id);
+  assert.equal(incident.status, "CONFIRMED");
+  assert.equal((await status(s.table.id)).active_incident_id, incident.id);
+  assert.equal((await violations(s.table.id)).length, 1);
+
+  await query("UPDATE incidents SET occurred_at = $2 WHERE id = $1", [incident.id, at(-1)]);
+  const replay = await createAutomaticIncident({
+    table_id: s.table.id, db_level: 70, category: "Loud Conversation", occurred_at: at(0).toISOString()
+  }, {
+    startedAt: at(0).toISOString(),
+    recordDecision() { assert.fail("A replay must not apply the streak decision again"); }
+  });
+  assert.equal(replay.inserted, false);
+  assert.equal(replay.incident.id, incident.id);
+  assert.equal((await incidents(s.table.id)).length, 1);
+  assert.equal((await violations(s.table.id)).length, 1);
+});
+
+test("a non-retryable decision failure rolls back the incident and strike", async () => {
+  const s = await setup({ confirmation_seconds: 1 });
+  await s.reading(0, 70);
+  await s.label(0, "Music");
+  await query(`CREATE FUNCTION fail_decision() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE SQLSTATE '23514' USING MESSAGE = 'Reject the streak link';
+    END
+  $$`);
+  await query("CREATE TRIGGER fail_decision BEFORE UPDATE OF active_incident_id ON sensor_status FOR EACH ROW EXECUTE FUNCTION fail_decision()");
+  try {
+    await assert.rejects(s.reading(1, 70), { code: "23514" });
+  } finally {
+    await query("DROP TRIGGER fail_decision ON sensor_status");
+    await query("DROP FUNCTION fail_decision()");
+  }
+  assert.equal((await incidents(s.table.id)).length, 0);
+  assert.equal((await violations(s.table.id)).length, 0);
+  assert.equal((await status(s.table.id)).active_incident_id, null);
+  await s.reading(2, 70);
+  assert.equal((await incidents(s.table.id)).length, 1);
+  assert.equal((await violations(s.table.id)).length, 1);
+});
+
 test("a violation label + sustained time -> CONFIRMED, critical bulb, strike, peak stored", async () => {
   const { table, occupant, reading, label } = await setup();
   await reading(0, 65);
@@ -127,10 +210,10 @@ test("a violation label + sustained time -> CONFIRMED, critical bulb, strike, pe
   s = await status(table.id);
   assert.equal(s.led_critical, false, "bulb off once the streak ends");
   assert.equal(s.monitoring_since, null);
-  assert.ok(new Date(s.cooldown_until) > at(15), "cooldown set after a decided streak");
+  assert.equal(s.cooldown_until, null, "verified quiet re-arms the table");
 });
 
-test("IGNORED never lights the bulb or creates a strike", async () => {
+test("competing sound labels still produce a General Noise violation", async () => {
   const { table, reading, label } = await setup();
   await reading(0, 75);
   await label(1, "Impact Noise", 0.9, "Door");
@@ -141,39 +224,159 @@ test("IGNORED never lights the bulb or creates a strike", async () => {
     await reading(s, 75);
     if ((await status(table.id)).led_critical) lit = true;
   }
-  assert.equal(lit, false, "critical bulb never lit");
+  assert.equal(lit, true);
   const rows = await incidents(table.id);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].status, "IGNORED");
-  assert.equal(rows[0].filter_reason, "non_violation_category");
-  assert.equal(rows[0].category, "Impact Noise");
-  assert.equal(rows[0].top_class, "Door");
-  assert.equal(rows[0].bulb_triggered, false);
-  assert.equal((await violations(table.id)).length, 0, "no strike");
+  assert.equal(rows[0].status, "CONFIRMED");
+  assert.equal(rows[0].filter_reason, null);
+  assert.equal(rows[0].category, "General Noise");
+  assert.equal(rows[0].top_class, null);
+  assert.equal(rows[0].bulb_triggered, true);
+  assert.equal((await violations(table.id)).length, 1);
 });
 
-test("no label while the ML service is down -> UNVERIFIED at the sustained time, no waiting", async () => {
+test("ML outage still produces a General Noise violation at the sustained time", async () => {
   const { table, reading } = await setup();
   await loud(reading, 0, 10);
   const rows = await incidents(table.id);
   assert.equal(rows.length, 1, "decided at 10 s without waiting for a label");
-  assert.equal(rows[0].status, "UNVERIFIED");
-  assert.equal(rows[0].filter_reason, "no_classification");
-  assert.equal(rows[0].category, null);
-  assert.equal(rows[0].bulb_triggered, false);
-  assert.equal((await status(table.id)).led_critical, false);
-  assert.equal((await violations(table.id)).length, 0);
+  assert.equal(rows[0].status, "CONFIRMED");
+  assert.equal(rows[0].filter_reason, null);
+  assert.equal(rows[0].category, "General Noise");
+  assert.equal(rows[0].bulb_triggered, true);
+  assert.equal((await status(table.id)).led_critical, true);
+  assert.equal((await violations(table.id)).length, 1);
 });
 
-test("only low-confidence labels -> UNVERIFIED (low_confidence)", async () => {
+test("low-confidence labels preserve evidence on a General Noise violation", async () => {
   const { table, reading, label } = await setup();
   await reading(0, 70);
   await label(1, "Loud Conversation", 0.3, "Speech");
   await loud(reading, 1, 10);
   const [row] = await incidents(table.id);
-  assert.equal(row.status, "UNVERIFIED");
-  assert.equal(row.filter_reason, "low_confidence");
+  assert.equal(row.status, "CONFIRMED");
+  assert.equal(row.filter_reason, null);
   assert.equal(row.top_class, "Speech");
+});
+
+test("a late Unclassified clip preserves the strike and a later speech label describes the same incident", async () => {
+  env.mlServiceUrl = fakeMl.url;
+  const { node, table, reading } = await setup();
+  await loud(reading, 0, 10);
+  const [initial] = await incidents(table.id);
+  assert.equal(initial.filter_reason, null);
+
+  fakeMl.setResponse(() => ({ category: "Unclassified", confidence: 0.3, top_class: "Speech" }));
+  await ingestAudioClip(node, fakeWav(), { now: at(11) });
+  const [relabeled] = await incidents(table.id);
+  assert.equal(relabeled.status, "CONFIRMED");
+  assert.equal(relabeled.filter_reason, null);
+  assert.equal(relabeled.top_class, "Speech");
+  assert.equal((await status(table.id)).label_incident_id, initial.id);
+  assert.equal((await violations(table.id)).length, 1);
+
+  fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" }));
+  await loud(reading, 11, 20);
+  await ingestAudioClip(node, fakeWav(), { now: at(21) });
+  const [confirmed] = await incidents(table.id);
+  assert.equal(confirmed.id, initial.id);
+  assert.equal(confirmed.category, "Loud Conversation");
+  assert.equal((await violations(table.id)).length, 1);
+  assert.equal(confirmed.status, "CONFIRMED");
+});
+
+test("an Unclassified clip confirms General Noise and can be relabeled by an administrator", async () => {
+  env.mlServiceUrl = fakeMl.url;
+  fakeMl.setResponse(() => ({ category: "Unclassified", confidence: 0.49, top_class: "Typing" }));
+  const { node, table, reading } = await setup();
+  await reading(0, 70);
+  await ingestAudioClip(node, fakeWav(), { now: at(1) });
+  const shown = await serializeTable(table);
+  assert.equal(shown.classification, "Unclassified");
+  assert.equal(shown.confidence, 0.49);
+  await loud(reading, 1, 9);
+  assert.equal((await incidents(table.id)).length, 0);
+  await reading(10, 70);
+  const [incident] = await incidents(table.id);
+  assert.equal(incident.status, "CONFIRMED");
+  assert.equal(incident.filter_reason, null);
+  assert.equal(incident.category, "General Noise");
+  assert.equal(incident.top_class, "Typing");
+  assert.equal(incident.bulb_triggered, true);
+  assert.equal((await status(table.id)).led_critical, true);
+  assert.equal((await violations(table.id)).length, 1);
+
+  await ingestStatus(node, { online: false });
+  const admin = await createAdmin();
+  const confirmed = await api().put(`/api/incidents/${incident.id}`).set(bearer(admin.token))
+    .send({ category: "Music", status: "CONFIRMED", filter_reason: null });
+  assert.equal(confirmed.status, 200, confirmed.body.error);
+  assert.equal(confirmed.body.incident.status, "CONFIRMED");
+  assert.equal((await violations(table.id)).length, 1);
+  assert.equal((await serializeTable(table)).led_state.critical, false);
+});
+
+test("dismissing an ongoing Violation revokes the bulb on subsequent loud readings", async () => {
+  const { table, reading, label } = await setup();
+  await reading(0, 70);
+  await label(1, "Music", 0.9, "Guitar");
+  await loud(reading, 1, 10);
+  const [incident] = await incidents(table.id);
+  assert.equal(incident.status, "CONFIRMED");
+  assert.equal((await status(table.id)).led_critical, true);
+  const admin = await createAdmin();
+  const dismissed = await api().put(`/api/incidents/${incident.id}`).set(bearer(admin.token)).send({ status: "DISMISSED" });
+  assert.equal(dismissed.status, 200, dismissed.body.error);
+  assert.equal((await status(table.id)).led_critical, false);
+  await reading(11, 70);
+  assert.equal((await status(table.id)).led_critical, false);
+  assert.equal((await violations(table.id)).length, 0);
+});
+
+test("65, 70, and 75 dB use the matching LED band and independent timer for each node", async () => {
+  const first = await setup({ critical_threshold: 65, confirmation_seconds: 2 });
+  const second = await setup({ critical_threshold: 70, confirmation_seconds: 2 });
+  const third = await setup({ critical_threshold: 75, confirmation_seconds: 2 });
+
+  for (const node of [first, second, third]) await node.reading(0, 45);
+  assert.equal((await serializeTable(first.table)).status, "SAFE");
+  assert.equal((await serializeTable(first.table)).led_state.yellow, 0);
+  for (let t = 1; t <= 3; t++) {
+    await Promise.all([first, second, third].map(node => node.reading(t, 70)));
+  }
+  for (const node of [first, second]) {
+    assert.equal((await incidents(node.table.id))[0].category, "General Noise");
+    assert.equal((await serializeTable(node.table)).led_state.red, 1 + (node === first ? 1 : 0));
+  }
+  const warning = await serializeTable(third.table);
+  assert.equal(warning.status, "WARNING");
+  assert.ok(warning.led_state.yellow);
+  assert.equal(warning.led_state.red, 0);
+  assert.equal((await incidents(third.table.id)).length, 0);
+
+  const admin = await createAdmin();
+  await third.reading(4, 72); // below the old threshold
+  const update = await api().put(`/api/thresholds/${third.table.id}`).set(bearer(admin.token)).send({ critical_threshold: 70 });
+  assert.equal(update.status, 200);
+  await third.reading(5, 72);
+  const raised = await api().put(`/api/thresholds/${third.table.id}`).set(bearer(admin.token)).send({ critical_threshold: 74 });
+  assert.equal(raised.status, 200);
+  await loud(third.reading, 6, 7, 75);
+  assert.equal((await incidents(third.table.id)).length, 0, "time from the old threshold did not carry over");
+  await third.reading(8, 75);
+  const [row] = await incidents(third.table.id);
+  assert.equal(row.category, "General Noise");
+  assert.equal(new Date(row.occurred_at).getTime(), at(6).getTime());
+});
+
+test("quiet readings can hold an open streak but cannot create a violation", async () => {
+  const { table, reading } = await setup({ confirmation_seconds: 2 });
+  await reading(0, 70);
+  await reading(1, 45);
+  await reading(2, 45);
+  assert.equal((await incidents(table.id)).length, 0);
+  await reading(3, 70);
+  assert.equal((await incidents(table.id))[0].status, "CONFIRMED");
 });
 
 test("a short spike is dropped with no incident", async () => {
@@ -216,17 +419,25 @@ test("a reading gap discards the streak instead of confirming it late", async ()
   assert.deepEqual(s.streak_labels, [], "old labels were dropped");
 });
 
-test("cooldown: no new streak for 120 s after a decided streak", async () => {
+test("verified quiet re-arms the detector while the occupant strike cap still applies", async () => {
   const { table, reading } = await setup();
-  await loud(reading, 0, 10); // UNVERIFIED at 10 s (ML down)
-  await loud(reading, 11, 13, 40); // quiet: streak ends at 13 s, cooldown until 133 s
+  await loud(reading, 0, 10);
+  await loud(reading, 11, 13, 40);
+  await loud(reading, 14, 24);
+  assert.equal((await incidents(table.id)).length, 2);
+  assert.equal((await violations(table.id)).length, 1);
+});
+
+test("a reading gap after a confirmed streak holds off a possible duplicate", async () => {
+  const { table, reading } = await setup();
+  await loud(reading, 0, 10);
+  await reading(20, 70);
+  assert.equal(new Date((await status(table.id)).cooldown_until).getTime(), at(140).getTime());
+  await loud(reading, 21, 31);
   assert.equal((await incidents(table.id)).length, 1);
-  await loud(reading, 14, 40);
   assert.equal((await status(table.id)).monitoring_since, null, "loud readings during the cooldown start nothing");
-  assert.equal((await incidents(table.id)).length, 1);
-  for (let s = 41; s <= 132; s += 1) await reading(s, 40);
-  await loud(reading, 133, 143);
-  assert.equal((await incidents(table.id)).length, 2, "after the cooldown a new streak is decided again");
+  await loud(reading, 140, 150);
+  assert.equal((await incidents(table.id)).length, 2);
 });
 
 test("a phone label no longer shortens the time: an 8 s ring is no incident", async () => {
@@ -253,7 +464,7 @@ test("a phone ring that lasts 10 s is recorded at 10 s and earns a strike", asyn
   assert.equal((await violations(table.id)).length, 1);
 });
 
-test("with the ML service UP but no label yet, the incident is still recorded at exactly 10 s (UNVERIFIED)", async () => {
+test("with ML reachable but still pending, the violation is confirmed at exactly 10 s", async () => {
   env.mlServiceUrl = fakeMl.url;
   assert.equal(await checkMlHealth(), true);
   const { table, reading } = await setup();
@@ -262,44 +473,20 @@ test("with the ML service UP but no label yet, the incident is still recorded at
   await reading(10, 70);
   const [row] = await incidents(table.id);
   assert.ok(row, "no 8 s wait for a label any more");
-  assert.equal(row.status, "UNVERIFIED");
-  assert.equal(row.filter_reason, "no_classification");
-  assert.equal(row.bulb_triggered, false);
+  assert.equal(row.status, "CONFIRMED");
+  assert.equal(row.filter_reason, null);
+  assert.equal(row.bulb_triggered, true);
   const s = await status(table.id);
   assert.equal(s.label_incident_id, row.id, "the incident waits for a late label");
   assert.equal(s.label_until, null, "while the noise lasts");
-});
-
-test("a late Unclassified clip updates the reason and keeps the incident open for a speech label", async () => {
-  env.mlServiceUrl = fakeMl.url;
-  const { node, table, reading } = await setup();
-  await loud(reading, 0, 10);
-  const [initial] = await incidents(table.id);
-  assert.equal(initial.filter_reason, "no_classification");
-
-  fakeMl.setResponse(() => ({ category: "Unclassified", confidence: 0.3, top_class: "Speech" }));
-  await ingestAudioClip(node, fakeWav(), { now: at(11) });
-  const [unverified] = await incidents(table.id);
-  assert.equal(unverified.status, "UNVERIFIED");
-  assert.equal(unverified.filter_reason, "low_confidence");
-  assert.equal(unverified.top_class, "Speech");
-  assert.equal((await status(table.id)).label_incident_id, initial.id);
-  assert.equal((await violations(table.id)).length, 0);
-
-  fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" }));
-  await loud(reading, 11, 20);
-  await ingestAudioClip(node, fakeWav(), { now: at(21) });
-  const [confirmed] = await incidents(table.id);
-  assert.equal(confirmed.id, initial.id);
-  assert.equal(confirmed.status, "CONFIRMED");
 });
 
 test("a late violation label while the noise is still going: CONFIRMED, strike, critical bulb", async () => {
   env.mlServiceUrl = fakeMl.url;
   fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" }));
   const { node, table, reading } = await setup();
-  await loud(reading, 0, 10); // UNVERIFIED at 10 s
-  assert.equal((await incidents(table.id))[0].status, "UNVERIFIED");
+  await loud(reading, 0, 10);
+  assert.equal((await incidents(table.id))[0].status, "CONFIRMED");
   await ingestAudioClip(node, fakeWav(), { now: at(11) }); // clip asked for at 10 s
   const [row] = await incidents(table.id);
   assert.equal(row.status, "CONFIRMED");
@@ -310,7 +497,7 @@ test("a late violation label while the noise is still going: CONFIRMED, strike, 
   assert.equal((await violations(table.id)).length, 1, "the strike is given");
   let s = await status(table.id);
   assert.equal(s.led_critical, true, "bulb on: the table is still loud");
-  assert.equal(s.label_incident_id, null, "no longer waiting");
+  assert.equal(s.label_incident_id, row.id, "further clips can refine the description");
   await reading(12, 70);
   assert.equal((await status(table.id)).led_critical, true, "stays on while loud");
   await loud(reading, 13, 15, 40);
@@ -319,7 +506,7 @@ test("a late violation label while the noise is still going: CONFIRMED, strike, 
   assert.equal((await incidents(table.id)).length, 1);
 });
 
-test("a late violation label after the noise ended (within 15 s): CONFIRMED and a strike, but no bulb", async () => {
+test("a late sound label after the noise ended updates the record without relighting the bulb", async () => {
   env.mlServiceUrl = fakeMl.url;
   fakeMl.setResponse(() => ({ category: "Music", confidence: 0.8, top_class: "Guitar" }));
   const { node, table, reading } = await setup();
@@ -332,7 +519,7 @@ test("a late violation label after the noise ended (within 15 s): CONFIRMED and 
   const [row] = await incidents(table.id);
   assert.equal(row.status, "CONFIRMED");
   assert.equal(row.category, "Music");
-  assert.equal(row.bulb_triggered, false, "the noise was over, so the bulb was never lit");
+  assert.equal(row.bulb_triggered, true, "the bulb was already authorized at confirmation");
   assert.equal((await status(table.id)).led_critical, false);
   assert.equal((await violations(table.id)).length, 1);
 });
@@ -345,56 +532,64 @@ test("a late label more than 15 s after the noise ended is not applied", async (
   await loud(reading, 11, 13, 40); // labels accepted until 28 s
   await query("UPDATE sensor_status SET last_audio_requested_at = $2 WHERE table_id = $1", [table.id, at(29)]);
   await ingestAudioClip(node, fakeWav(), { now: at(30) });
-  assert.equal((await incidents(table.id))[0].status, "UNVERIFIED", "stays for an admin to review");
-  assert.equal((await violations(table.id)).length, 0);
+  assert.equal((await incidents(table.id))[0].category, "General Noise");
+  assert.equal((await violations(table.id)).length, 1);
 });
 
-test("a late label of another sound: recorded as not a violation (IGNORED), no strike", async () => {
+test("a late impact label describes an existing violation", async () => {
   env.mlServiceUrl = fakeMl.url;
   fakeMl.setResponse(() => ({ category: "Impact Noise", confidence: 0.85, top_class: "Hammer" }));
   const { node, table, reading } = await setup();
   await loud(reading, 0, 10);
   await ingestAudioClip(node, fakeWav(), { now: at(11) });
   const [row] = await incidents(table.id);
-  assert.equal(row.status, "IGNORED");
-  assert.equal(row.filter_reason, "non_violation_category");
+  assert.equal(row.status, "CONFIRMED");
+  assert.equal(row.filter_reason, null);
   assert.equal(row.top_class, "Hammer");
-  assert.equal(row.bulb_triggered, false);
-  assert.equal((await status(table.id)).led_critical, false);
-  assert.equal((await violations(table.id)).length, 0);
+  assert.equal(row.category, "Impact Noise");
+  assert.equal(row.bulb_triggered, true);
+  assert.equal((await status(table.id)).led_critical, true);
+  assert.equal((await violations(table.id)).length, 1);
 });
 
-test("a late low-confidence label keeps the incident UNVERIFIED and still waiting", async () => {
+test("a late low-confidence label preserves General Noise", async () => {
   env.mlServiceUrl = fakeMl.url;
   fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.3, top_class: "Speech" }));
   const { node, table, reading } = await setup();
   await loud(reading, 0, 10);
   await ingestAudioClip(node, fakeWav(), { now: at(11) });
-  assert.equal((await incidents(table.id))[0].status, "UNVERIFIED");
+  assert.equal((await incidents(table.id))[0].status, "CONFIRMED");
   assert.ok((await status(table.id)).label_incident_id, "a later, confident label can still decide it");
   fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" }));
 });
 
-test("late labels never change an incident an admin already reviewed, or one that was decided", async () => {
+test("a late confident clip can label a violation after quiet readings clear the bulb", async () => {
+  env.mlServiceUrl = fakeMl.url;
+  fakeMl.setResponse(() => ({ category: "Music", confidence: 0.9, top_class: "Guitar" }));
+  const { node, table, reading } = await setup();
+  await loud(reading, 0, 10);
+  await loud(reading, 11, 14, 40);
+  await ingestAudioClip(node, fakeWav(), { now: at(16) });
+  const [incident] = await incidents(table.id);
+  assert.equal(incident.status, "CONFIRMED");
+  assert.equal((await violations(table.id)).length, 1);
+  assert.equal(incident.bulb_triggered, true);
+  assert.equal((await status(table.id)).led_critical, false);
+});
+
+test("late labels never replace an administrator?s correction", async () => {
   env.mlServiceUrl = fakeMl.url;
   fakeMl.setResponse(() => ({ category: "Loud Conversation", confidence: 0.9, top_class: "Speech" }));
-  const reviewed = await setup();
-  await loud(reviewed.reading, 0, 10);
-  const [inc] = await incidents(reviewed.table.id);
-  await query("UPDATE incidents SET status = 'DISMISSED' WHERE id = $1", [inc.id]);
-  await ingestAudioClip(reviewed.node, fakeWav(), { now: at(11) });
-  assert.equal((await incidents(reviewed.table.id))[0].status, "DISMISSED");
-  assert.equal((await violations(reviewed.table.id)).length, 0);
-
-  // Decided as "not a violation" at 10 s: later labels don't turn it into a strike.
-  const ignored = await setup();
-  await ignored.reading(0, 70);
-  await ignored.label(1, "Ambient Baseline", 0.9, "Traffic noise, roadway noise");
-  await loud(ignored.reading, 1, 10);
-  assert.equal((await incidents(ignored.table.id))[0].status, "IGNORED");
-  await ingestAudioClip(ignored.node, fakeWav(), { now: at(11) });
-  assert.equal((await incidents(ignored.table.id))[0].status, "IGNORED", "only an admin can confirm it");
-  assert.equal((await violations(ignored.table.id)).length, 0);
+  const { node, table, reading } = await setup();
+  await loud(reading, 0, 10);
+  const [incident] = await incidents(table.id);
+  const admin = await createAdmin();
+  const response = await api().put(`/api/incidents/${incident.id}`).set(bearer(admin.token))
+    .send({ category: "Music" });
+  assert.equal(response.status, 200, response.body.error);
+  await ingestAudioClip(node, fakeWav(), { now: at(11) });
+  assert.equal((await incidents(table.id))[0].category, "Music");
+  assert.equal((await violations(table.id)).length, 1);
 });
 
 test("going offline clears the critical bulb and the VIOLATION display", async () => {

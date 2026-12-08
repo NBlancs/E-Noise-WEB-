@@ -1,8 +1,6 @@
 # E-Noise defense checklist
 
-For: the team running the live demo at the final defense. Everything here
-matches the code on branch `defense-fixes` (see docs/SYSTEM_FACTS.md for the
-exact values and where they come from).
+For the team running the final defense. The current build uses firmware 1.6.0, MAX4466, and the existing 10-second Option A flow. Phase 8 verified the software integration. Physical setup remains pending with only Bluetooth COM5 and COM6 visible on the bench workstation. [Phase 8 report](docs/PHASE_8_INTEGRATION.md)
 
 What runs by itself: the website (Vercel), the database (Neon, wakes on the
 first request), email (Brevo) and the MQTT broker (HiveMQ Cloud). What you
@@ -16,10 +14,10 @@ and the nodes (1D).
 ### 1A. The day before
 
 1. Open https://e-noise-web.vercel.app → **Admin login** → sign in.
-2. **Table Configuration**: check that **no table is PAUSED** (a paused table never gives a strike). Set any paused table to AVAILABLE → Save.
+2. **Table Configuration**: check the isolated demo table is AVAILABLE and has its designated test node ID.
 3. **Thresholds**: check every table shows warning **68**, critical **75**, confirmation **10 s** (or the values you tuned, written down in section 2).
-4. **Table Monitoring**: every node you will use shows `Firmware 1.2.0`.
-5. **Occupants**: pick the demo occupant (a client account you can sign in to on a phone). Write down its email and password.
+4. For a physical run, check firmware 1.6.0 in **Table Monitoring** and compare applied and desired configuration revisions. For a virtual run, identify the source of the readings and classifier output to the audience.
+5. **Occupants**: assign a test occupant to the isolated demo table and verify they can sign in to the client portal.
 6. Check the demo occupant has **no strike in the last 24 hours**: one occupant gets at most 1 strike per rolling 24 h, so a rehearsal today blocks the strike tomorrow at the same hour. If it has one, use another occupant.
 7. Prepare a **phone hotspot** with exactly the Wi-Fi name and password in the nodes' `secrets.h` (2.4 GHz). Use it if the venue Wi-Fi blocks the nodes (step 1D.5).
 8. Charge the laptop and the phones. Bring the node power adapters and a power strip.
@@ -70,49 +68,13 @@ step 9).
 
 ---
 
-## 2. Five-minute quick tuning with a phone sound-meter app (per node)
+## 2. Prepare the permanent MAX4466
 
-Readings are **estimated dB**, not calibrated. This makes one node read about
-the same as a phone sound-meter app, using the per-table **offset**. Gain
-stays 1.
+Use the marked, fixed trimmer setting. Compare one repeatable sound at fixed placement with a phone sound-meter app if useful. Record the app value separately, adjust the software gain or offset in Table Configuration if needed, and verify the acknowledged revision. Exercise quiet, speech, burst, sustained and threshold cases before the demonstration. [MAX4466 bench procedure](docs/CALIBRATION.md)
 
-1. Install a sound-meter app on a phone (for example NIOSH SLM on iPhone). Set it to **dB(A)** and **slow** (or LAeq), if it has those settings.
-2. Dashboard → **Table Configuration** → the table → set **Offset** to `0` → **Save**.
-3. Put the phone's microphone right next to the node's microphone, same height, pointing the same way.
-4. From about 1 m away, play a **steady** sound from a second phone or laptop (a 1 kHz tone or pink noise from any free tone-generator app or website) until the app reads about **65 dB(A)**.
-5. Watch the table's page (**Table Monitoring** → the table) for 20 seconds. Note the node's typical **dB (est.)** value.
-6. Note the app's typical value over the same 20 seconds.
-7. Offset = app value − node value (example: app 65.0, node 58.5 → offset `6.5`).
-8. **Table Configuration** → the table → **Offset** → type the offset → **Save**.
-9. Play the same sound again: the table page should now read within about 2 dB of the app.
-10. Optional: play it louder (about 75 dB(A) on the app) and note how far apart they are. A bigger gap at loud levels is the MAX9814's automatic gain control (section 6).
-11. Write down: node ID, date, app name, offset, the difference at 65 and 75 dB(A).
+## 3. Demonstration sequence
 
-Then check the thresholds by ear at that table: normal talking should light
-**yellow** (warning, 68), shouting or clapping should reach **red** (critical,
-75). If not, adjust warning/critical on the **Thresholds** page (warning must
-stay below critical) and write down why.
-
----
-
-## 3. Demo script (about 5 minutes)
-
-Before you start: the demo occupant is seated at the demo table
-(**Occupants** → the occupant → **Assign** → the table), and the client is
-signed in on a phone at https://e-noise-web.vercel.app.
-
-1. **Normal.** Show **Live Overview**: the table is green, "QUIET", the value is labelled **dB (est.)**. Say: "Each node sends one reading per second; the dashboard updates live."
-2. **Warning.** Talk normally near the node → yellow LEDs on the node and on the dashboard, "ELEVATED".
-3. **Sustained critical.** Talk loudly (or play music) near the node for **more than 10 seconds** → red LEDs; the table card shows "Loud for 3/10 s ... 10/10 s". Say: "Loud alone is not enough; it must stay at or above the critical level for 10 seconds. A door slam or a cough is too short."
-4. **Incident.** At 10 s the incident is recorded (it appears under **Incident Logs**). Say: "The incident is recorded from the sound level and the 10-second rule only. The classifier never decides whether it is recorded."
-5. **Label.** The YAMNet label arrives (a few seconds later): "Loud Conversation" (or "Music").
-6. **Violation.** Because the label is a violation sound, the incident becomes a **Violation**: the **critical bulb** (11th LED) blinks on the node while the noise continues, the card shows **VIOLATION**, and the seated occupant gets **one strike**.
-7. **Client view.** On the phone: the client's dashboard shows the strike (1 of 3). Say: "Three strikes within 30 days give a one-week ban; at most one strike per day."
-8. **Not a violation.** Slam a door or drop a book: red for a moment, no incident (too short).
-9. **Admin confirmation.** Open **Incident Logs → Filtered**: an **Unverified** or **Not a violation** incident can be turned into a strike with **Confirm as violation**. Say: "Without a usable label, no strike is given unless an admin confirms it."
-
-Wait 2 minutes between two incidents on the same table (the table's
-cooldown).
+Use an isolated table and test occupant. Walk through Live Overview, the ordinary LED bar, a threshold-confirmed incident, the classification outcome, an Unverified event, administrator review, and the occupant's violation record. Use a second table or wait out the 120-second cooldown. [Final demonstration sequence](DEMO_DAY_CHECKLIST.md#final-demonstration-sequence)
 
 ---
 
@@ -147,7 +109,7 @@ the dashboard. It never touches HiveMQ, Neon or Render.
 5. Window 4 (the dashboard): `cd ..\..\capstone`, then `$env:VITE_API_BASE_URL = "http://localhost:5000"`, then `npm run dev`
 6. Open http://127.0.0.1:5173 → **Admin login** → `admin@enoise.local` / `Admin@12345` → Live Overview.
 7. Window 5 (a virtual node): `node virtual-node.js --node NODE-002 --scenario talking`
-8. Follow the demo script (section 3) on the dashboard: the virtual node plays 18 s of loud talking → incident → label → violation. Other scenarios: `node virtual-node.js --list`.
+8. Follow the ordered sequence in the demo-day checklist. The virtual node sends fixture readings and the mock supplies a deterministic label. Other scenarios appear under `node virtual-node.js --list`.
 
 ---
 
@@ -177,10 +139,9 @@ Use an iPhone (Safari) and an Android phone (Chrome) if you can.
 
 ## 6. Honest limitations (say these if asked)
 
-- **Uncalibrated, estimated dB.** Readings are labelled "dB (est.)". The quick tuning in section 2 only matches one phone app at one level; it is not a calibration against a sound level meter, and phone apps differ.
-- **MAX9814 automatic gain control (AGC).** The microphone module turns its own gain down when it gets loud, so loud sounds read lower than they are and the gap between talking and shouting is compressed. The firmware cannot switch it off.
+- **Estimated sound levels.** Readings use dB (est.). A phone app provides an informal comparison at the chosen placement and level.
 - **No A-weighting.** The node has a 150 Hz high-pass filter, not a full dB(A) filter, so low rumble reads somewhat higher than on a dB(A) meter.
 - **YAMNet is a prototype.** It is Google's general-purpose model, not trained on Studify sounds, and the mapping to our 5 categories has not been validated on a labelled Studify dataset. That is why a label never decides whether an incident is recorded, only whether it earns a strike, and an admin can always confirm or dismiss it.
 - **Adjacent-table crosstalk.** A loud neighbour can push a quiet table over its threshold. The system has no table positions, so it cannot tell which table was the source.
 - **Seat assignments.** A strike goes to whoever was assigned to the table when the noise started. No assigned occupant means no strike.
-- **Untested on hardware:** firmware 1.2.0 (LED rules, NTP retry, watchdog) has only been compiled and simulated.
+- **Pending physical checks.** Verify MAX4466 voltage headroom, sampling cadence, ordinary LEDs, critical authorization, and recovery after reconnect.

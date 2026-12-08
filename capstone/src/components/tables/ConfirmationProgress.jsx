@@ -1,9 +1,6 @@
 import { secondsSince, useTick } from "../../hooks/useTick";
 
-// Progress of a loud streak: "Loud for 6/10 s"; at the confirmation time
-// the incident is recorded at once (the classifier never delays it), then
-// "Recorded, waiting for sound label" while an Unverified incident can
-// still get a late label. `monitoring` is the table's monitoring block.
+// Progress of a loud streak until the backend records its decision.
 export function ConfirmationProgress({ table, compact = false }) {
   const now = useTick(500);
   const m = table.monitoring;
@@ -15,8 +12,7 @@ export function ConfirmationProgress({ table, compact = false }) {
 
   if (m.decided) {
     if (critical) return null;
-    const text = m.awaiting_label ? "Incident recorded, waiting for sound label" : "Incident recorded (not a violation), still loud";
-    return <div className={`confirm-progress ${compact ? "compact" : ""}`}><span className="confirm-text muted">{text}</span></div>;
+    return <div className={`confirm-progress ${compact ? "compact" : ""}`}><span className="confirm-text muted">Incident recorded</span></div>;
   }
 
   const sustained = elapsed >= required;

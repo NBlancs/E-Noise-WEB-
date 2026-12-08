@@ -66,19 +66,19 @@ export default function ClientSetPassword() {
     }
   };
 
-  if (state === "checking") return <AuthLayout subtitle="Account setup"><LoadingState label="Checking your setup link..." /></AuthLayout>;
+  if (state === "checking") return <AuthLayout subtitle="Account setup"><LoadingState label="Checking link..." /></AuthLayout>;
 
   if (state === "complete") {
     return (
-      <AuthLayout subtitle="Account setup" icon="ti-circle-check" title="Password set" intro="Your email is confirmed. You can now sign in.">
-        <Link className="btn btn-primary btn-block" to="/">Continue to sign in</Link>
+      <AuthLayout subtitle="Account setup" icon="ti-circle-check" title="Password set" intro="Email confirmed. You can sign in now.">
+        <Link className="btn btn-primary btn-block" to="/">Sign in</Link>
       </AuthLayout>
     );
   }
 
   if (state !== "valid") {
     const title = state === "expired" ? "Setup link expired" : state === "error" ? "Couldn't check this link" : "Setup link is invalid";
-    const intro = state === "error" ? "The server could not be reached. Please try again in a minute." : "Request a new setup email below.";
+    const intro = state === "error" ? "Server unreachable. Try again in a minute." : "Request a new setup email below.";
     return (
       <AuthLayout subtitle="Account setup" icon="ti-alert-triangle" title={title} intro={intro} onSubmit={resend}>
         <Input label="Email" type="email" autoComplete="email" value={email} onChange={setEmail} required />
@@ -90,11 +90,11 @@ export default function ClientSetPassword() {
   }
 
   return (
-    <AuthLayout subtitle="Account setup" icon="ti-lock" title="Set your password" intro="This also confirms your email address." onSubmit={submit}>
+    <AuthLayout subtitle="Account setup" icon="ti-lock" title="Set your password" intro="This also confirms your email." onSubmit={submit}>
       <Input label="New password" type="password" autoComplete="new-password" value={password} onChange={setPassword} hint="At least 8 characters." error={fieldErrors.password} required />
       <Input label="Confirm password" type="password" autoComplete="new-password" value={confirm} onChange={setConfirm} error={fieldErrors.confirm} required />
       {error && <div className="form-error" role="alert">{error}</div>}
-      <button className="btn btn-primary btn-block" disabled={saving}>{saving ? "Saving..." : "Confirm email and set password"}</button>
+      <button className="btn btn-primary btn-block" disabled={saving}>{saving ? "Saving..." : "Set password"}</button>
       <div className="auth-switch"><Link to="/">Cancel</Link></div>
     </AuthLayout>
   );
