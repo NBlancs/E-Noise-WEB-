@@ -79,15 +79,15 @@ const minConfidence = readNumber("MIN_CONFIDENCE", 0.5, { min: 0, max: 1 });
 if (process.env.PHONE_CONFIRMATION_SECONDS && nodeEnv !== "test") {
   console.warn("[config] PHONE_CONFIRMATION_SECONDS is no longer used and is ignored. Remove it from the environment.");
 }
-// Two strike limits, both applied (violationsService.js). A CONFIRMED
-// incident always stays CONFIRMED; it just isn't a new strike when:
-// - the occupant already got MAX_STRIKES_PER_DAY strikes in any rolling
-//   24 hours, so a long noisy session can't produce a 3-strike ban within
-//   minutes; or
+// Two strike limits (violationsService.js). A CONFIRMED incident always stays
+// CONFIRMED; it just isn't a new strike when:
+// - MAX_STRIKES_PER_DAY > 0 and the occupant already got that many strikes in
+//   any rolling 24 hours (0 by default = disabled, so different categories do
+//   not block each other); or
 // - the occupant already got a strike for the same category (e.g. Music ->
 //   Music) within STRIKE_COOLDOWN_HOURS. Different categories are not
 //   blocked by each other. Set to 0 to disable the cooldown.
-const maxStrikesPerDay = readNumber("MAX_STRIKES_PER_DAY", 1, { min: 1, max: 100, integer: true });
+const maxStrikesPerDay = readNumber("MAX_STRIKES_PER_DAY", 0, { min: 0, max: 100, integer: true });
 const strikeCooldownHours = readNumber("STRIKE_COOLDOWN_HOURS", 2, { min: 0, max: 168 });
 // Hold-off after a gap interrupts a confirmed streak with no verified quiet.
 const violationCooldownSeconds = readNumber("VIOLATION_COOLDOWN_SECONDS", 120, { min: 0, max: 86400, integer: true });

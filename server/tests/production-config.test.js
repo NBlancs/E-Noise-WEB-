@@ -47,7 +47,7 @@ test("production refuses a blank CORS_ORIGIN", () => {
   assert.match(run.stderr, /CORS_ORIGIN/);
 });
 
-test("strike limits: STRIKE_COOLDOWN_HOURS defaults to 2 and MAX_STRIKES_PER_DAY to 1; both are configurable and validated", () => {
+test("strike limits: STRIKE_COOLDOWN_HOURS defaults to 2 and MAX_STRIKES_PER_DAY to 0 (disabled); both are configurable and validated", () => {
   const checkScript = `const { env } = await import(${JSON.stringify(envModule)}); console.log("cooldown=" + env.strikeCooldownHours + " cap=" + env.maxStrikesPerDay);`;
   const runCheck = overrides => {
     const envVars = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...complete, ...overrides };
@@ -60,7 +60,7 @@ test("strike limits: STRIKE_COOLDOWN_HOURS defaults to 2 and MAX_STRIKES_PER_DAY
 
   const def = runCheck({});
   assert.equal(def.status, 0, def.stderr);
-  assert.match(def.stdout, /cooldown=2 cap=1$/m);
+  assert.match(def.stdout, /cooldown=2 cap=0$/m);
 
   const zero = runCheck({ STRIKE_COOLDOWN_HOURS: "0" });
   assert.equal(zero.status, 0, zero.stderr);
@@ -78,7 +78,7 @@ test("strike limits: STRIKE_COOLDOWN_HOURS defaults to 2 and MAX_STRIKES_PER_DAY
   assert.equal(cap.status, 0, cap.stderr);
   assert.match(cap.stdout, /cooldown=2 cap=3$/m);
 
-  const badCap = runCheck({ MAX_STRIKES_PER_DAY: "0" });
+  const badCap = runCheck({ MAX_STRIKES_PER_DAY: "-1" });
   assert.equal(badCap.status, 1);
   assert.match(badCap.stderr, /MAX_STRIKES_PER_DAY/);
 });

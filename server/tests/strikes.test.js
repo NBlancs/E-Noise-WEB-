@@ -1,7 +1,7 @@
-// Strikes and bans after violation gating: the daily strike cap, the 2-hour
-// per-category strike cooldown (both apply together), lifting a ban by
-// recounting when an incident leaves CONFIRMED, and confirming a filtered
-// incident (category required).
+// Strikes and bans after violation gating: the 2-hour per-category strike
+// cooldown (default active limit), optional daily strike cap
+// (MAX_STRIKES_PER_DAY=0 by default), lifting a ban by recounting when an
+// incident leaves CONFIRMED, and confirming a filtered incident (category required).
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { api, resetDatabase, closeDatabase, createAdmin, createTable, createOccupant, assign, bearer, query } from "./helpers.js";
@@ -13,9 +13,9 @@ before(async () => {
   auth = bearer((await createAdmin()).token);
 });
 after(closeDatabase);
-// Each test looks at one limit, so the other is lifted unless a test sets it.
+// Default limits: no cross-category daily cap (0) and 2 h per-category cooldown.
 beforeEach(() => {
-  env.maxStrikesPerDay = 100;
+  env.maxStrikesPerDay = 0;
   env.strikeCooldownHours = 2;
 });
 
@@ -56,7 +56,7 @@ async function banned() {
   return { table, o, ids };
 }
 
-test("daily strike cap: a second confirmed incident within 24 h is not a strike, even in another category", async () => {
+test("optional daily strike cap: when MAX_STRIKES_PER_DAY=1, a second confirmed incident within 24 h is not a strike", async () => {
   env.maxStrikesPerDay = 1;
   const { table, o } = await seated();
   await post(table.id, { category: "Music" });
@@ -71,7 +71,7 @@ test("daily strike cap: a second confirmed incident within 24 h is not a strike,
   assert.equal((await violationsOf(o.id)).length, 2, "a day later it counts again");
 });
 
-test("daily strike cap is configurable", async () => {
+test("optional daily strike cap is configurable", async () => {
   env.maxStrikesPerDay = 2;
   const { table, o } = await seated();
   await post(table.id, { category: "Music" });
@@ -80,7 +80,7 @@ test("daily strike cap is configurable", async () => {
   assert.equal((await violationsOf(o.id)).length, 2);
 });
 
-test("both limits apply: past the 2 h cooldown but within 24 h is still no strike under the daily cap", async () => {
+test("both limits apply when daily cap is enabled: past the 2 h cooldown but within 24 h is blocked by daily cap", async () => {
   env.maxStrikesPerDay = 1;
   const { table, o } = await seated();
   await post(table.id, { category: "Music" });
