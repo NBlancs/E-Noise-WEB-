@@ -32,7 +32,7 @@ services:
       - key: VIOLATION_COOLDOWN_SECONDS
         value: "120"
       - key: MAX_STRIKES_PER_DAY
-        value: "1"
+        value: "0"
       - key: STRIKE_COOLDOWN_HOURS
         value: "2"
       # Thresholds for NEW tables; provisional until calibration.

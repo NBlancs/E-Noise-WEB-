@@ -102,13 +102,13 @@ export async function update(
 }
 
 /** Update sound metadata without changing the incident's enforcement status. */
-export async function updateAutomaticSoundLabel(id, { category, confidence, top_class }) {
-  const { rows } = await query(
+export async function updateAutomaticSoundLabel(id, { category, confidence, top_class }, client) {
+  const { rows } = await runnerFor(client).query(
     `UPDATE incidents
      SET category = $2, confidence = $3, top_class = $4
      WHERE id = $1 AND status = 'CONFIRMED' AND automatic_streak_started_at IS NOT NULL
        AND ROW(category, confidence, top_class) IS DISTINCT FROM ROW($2, $3::numeric(4, 3), $4)
-     RETURNING id`,
+     RETURNING *`,
     [id, category, confidence, top_class]
   );
   return rows[0] || null;
