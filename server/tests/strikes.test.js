@@ -6,6 +6,7 @@ import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { api, resetDatabase, closeDatabase, createAdmin, createTable, createOccupant, assign, bearer, query } from "./helpers.js";
 import { env } from "../src/config/env.js";
+import { updateAutomaticSoundLabel } from "../src/services/incidentsService.js";
 
 let auth;
 before(async () => {
@@ -124,6 +125,40 @@ test("different violation categories within 2 h still earn strikes", async () =>
   const occ = await occupantOf(o.id);
   assert.equal(occ.strikes, 3);
   assert.equal(occ.status, "BANNED");
+});
+
+test("late ML label changing a cooldown-blocked General Noise automatic incident to another category earns a strike", async () => {
+  const { table, o } = await seated();
+  const started1 = "2026-12-16T10:00:00.000Z";
+  const started2 = "2026-12-16T10:05:00.000Z";
+
+  const first = await post(table.id, { category: "General Noise" });
+  await query("UPDATE incidents SET automatic_streak_started_at = $2 WHERE id = $1", [first.body.incident.id, started1]);
+  assert.equal((await violationsOf(o.id)).length, 1);
+
+  const second = await post(table.id, { category: "General Noise" });
+  await query("UPDATE incidents SET automatic_streak_started_at = $2 WHERE id = $1", [second.body.incident.id, started2]);
+  assert.equal((await violationsOf(o.id)).length, 1, "second General Noise within 2 h is initially blocked by cooldown");
+
+  await updateAutomaticSoundLabel(second.body.incident.id, {
+    category: "Loud Conversation",
+    confidence: 0.85,
+    top_class: "Speech"
+  });
+  assert.equal((await violationsOf(o.id)).length, 2, "reclassifying to Loud Conversation records the second strike");
+  assert.equal((await occupantOf(o.id)).strikes, 2);
+});
+
+test("admin editing a cooldown-blocked CONFIRMED incident to another category earns a strike", async () => {
+  const { table, o } = await seated();
+  await post(table.id, { category: "Music" });
+  const second = await post(table.id, { category: "Music" });
+  assert.equal((await violationsOf(o.id)).length, 1, "duplicate Music within 2 h is initially blocked");
+
+  const updated = await put(second.body.incident.id, { category: "Loud Conversation" });
+  assert.equal(updated.status, 200, updated.body.error);
+  assert.equal((await violationsOf(o.id)).length, 2, "changing category to Loud Conversation records the second strike");
+  assert.equal((await occupantOf(o.id)).strikes, 2);
 });
 
 test("repeated same-category noise can't ban someone within minutes", async () => {

@@ -138,10 +138,18 @@ export function createAutomaticIncident(body, { startedAt, recordDecision }) {
   return retryPersistence(() => persistIncident(body, { occupantAt: startedAt, recordDecision }), { idempotent: true });
 }
 
-/** Update the sound metadata for an existing automatic violation. */
+/** Update the sound metadata for an existing automatic violation and record any newly eligible strike. */
 export async function updateAutomaticSoundLabel(id, label) {
-  const updated = await incidentsModel.updateAutomaticSoundLabel(id, label);
-  return updated ? getIncident(id) : null;
+  const changed = await withTransaction(async client => {
+    const existing = await incidentsModel.findById(id, client);
+    if (!existing || existing.status !== "CONFIRMED" || !existing.automatic_streak_started_at) return false;
+    if (existing.occupant_id) await occupantsModel.findByIdForUpdate(existing.occupant_id, client);
+    const updated = await incidentsModel.updateAutomaticSoundLabel(id, label, client);
+    if (!updated) return false;
+    await recordViolationIfApplicable(updated, client);
+    return true;
+  });
+  return changed ? getIncident(id) : null;
 }
 
 /**
@@ -169,7 +177,9 @@ export async function updateIncident(id, body = {}) {
       await removeViolationForIncident(incidentId, client);
       return revokeIncidentBulb(incidentId, client);
     }
-    if (existing.status !== "CONFIRMED" && updated.status === "CONFIRMED") await recordViolationIfApplicable(updated, client);
+    if (updated.status === "CONFIRMED" && (existing.status !== "CONFIRMED" || updated.category !== existing.category)) {
+      await recordViolationIfApplicable(updated, client);
+    }
     return null;
   });
 
