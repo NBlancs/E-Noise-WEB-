@@ -95,7 +95,8 @@ inline void centerPcm(int16_t* samples, size_t count) {
   for (size_t i = 0; i < count; ++i) sum += samples[i];
   const int32_t mean = sum / static_cast<int32_t>(count);
   for (size_t i = 0; i < count; ++i) {
-    const int32_t centered = 2 * (static_cast<int32_t>(samples[i]) - mean);
+    // 4x here plus the decimator's 4x scales 12-bit ADC counts (+-2048) to full 16-bit PCM (+-32768).
+    const int32_t centered = 4 * (static_cast<int32_t>(samples[i]) - mean);
     samples[i] = centered < INT16_MIN ? INT16_MIN : centered > INT16_MAX ? INT16_MAX : centered;
   }
 }
