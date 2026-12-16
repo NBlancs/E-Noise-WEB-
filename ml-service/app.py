@@ -27,7 +27,7 @@ import tensorflow_hub as hub
 from anyio import CapacityLimiter, to_thread
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
-from scipy.signal import resample_poly
+from scipy.signal import butter, resample_poly, sosfilt
 from starlette.requests import ClientDisconnect
 
 from category_mapping import CATEGORIES, build_class_index_to_bucket, summarize_scores
@@ -42,6 +42,12 @@ MAX_WAV_RATE = 192000
 YAMNET_URL = os.environ.get("YAMNET_URL", "https://tfhub.dev/google/yamnet/1")
 API_KEY = os.environ.get("ML_API_KEY", "")
 AUDIO_INPUT_DIAGNOSTICS = os.environ.get("AUDIO_INPUT_DIAGNOSTICS") == "1"
+CONDITION_HPF_HZ = 80.0
+NORMALIZE_TARGET_RMS = 0.18
+NORMALIZE_GATE_RMS = 0.002
+NORMALIZE_MAX_GAIN = 20.0
+NORMALIZE_PEAK_CEILING = 0.95
+_HPF_SOS = butter(2, CONDITION_HPF_HZ, btype="highpass", fs=YAMNET_SAMPLE_RATE, output="sos")
 
 
 def _confidence_threshold(value: str) -> float:
@@ -175,6 +181,7 @@ def _classify_clip(raw_bytes: bytes, threshold: float):
         waveform = _decode_wav_to_yamnet_input(raw_bytes)
     except (sf.LibsndfileError, ValueError):
         raise HTTPException(status_code=400, detail="Invalid WAV audio or capture timing.") from None
+    waveform = _condition_waveform_for_yamnet(waveform)
 
     try:
         scores, _embeddings, _spectrogram = _state["model"](waveform)
@@ -264,3 +271,30 @@ def _decode_wav_to_yamnet_input(raw_bytes: bytes) -> np.ndarray:
             YAMNET_SAMPLE_RATE, len(data), data.dtype,
         )
     return data
+
+
+def _condition_waveform_for_yamnet(waveform: np.ndarray) -> np.ndarray:
+    """Remove DC/low-frequency hum and boost quiet clips to YAMNet's operating range."""
+    data = waveform.astype(np.float64) - np.mean(waveform, dtype=np.float64)
+    data = sosfilt(_HPF_SOS, data)
+    input_rms = float(np.sqrt(np.mean(data * data)))
+    peak = float(np.max(np.abs(data))) if data.size else 0.0
+    gain = 1.0
+    if input_rms >= NORMALIZE_GATE_RMS and peak > 0.0:
+        candidate = min(
+            NORMALIZE_TARGET_RMS / input_rms,
+            NORMALIZE_MAX_GAIN,
+            NORMALIZE_PEAK_CEILING / peak,
+        )
+        if candidate > 1.0:
+            gain = candidate
+            data = data * gain
+    np.clip(data, -1.0, 1.0, out=data)
+    conditioned = np.ascontiguousarray(data, dtype=np.float32)
+    if AUDIO_INPUT_DIAGNOSTICS:
+        conditioned_rms = float(np.sqrt(np.mean(conditioned.astype(np.float64) ** 2)))
+        log.info(
+            "Audio conditioning input_rms=%.5f conditioned_rms=%.5f peak=%.5f gain=%.2fx",
+            input_rms, conditioned_rms, peak, gain,
+        )
+    return conditioned

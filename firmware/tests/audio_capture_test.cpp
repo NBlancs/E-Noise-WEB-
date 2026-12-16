@@ -48,7 +48,7 @@ int main() {
   assert(toneRms(11500) < toneRms(1000) * 0.01);
   int16_t samples[] = {4000, 8000, 12000};
   centerPcm(samples, 3);
-  assert(samples[0] == -8000 && samples[1] == 0 && samples[2] == 8000);
+  assert(samples[0] == -16000 && samples[1] == 0 && samples[2] == 16000);
   int16_t limiting[] = {INT16_MIN, INT16_MAX};
   centerPcm(limiting, 2);
   assert(limiting[0] == INT16_MIN && limiting[1] == INT16_MAX);

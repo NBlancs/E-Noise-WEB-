@@ -122,3 +122,47 @@ class AudioInputTests(unittest.TestCase):
         self.assertEqual(embeddings.shape[-1], 1024)
         self.assertEqual(spectrogram.shape[-1], 64)
         self.assertTrue(np.isfinite(scores.numpy()).all())
+
+
+class ConditioningTests(unittest.TestCase):
+    def test_quiet_tone_is_boosted_without_clipping(self):
+        # Amplitude 0.02 * sqrt(2) yields rms ~= 0.02, matching MAX4466 ~68 dB levels.
+        quiet = tone(32000, 16000, frequency=1000, amplitude=0.02 * np.sqrt(2))
+        result = service._condition_waveform_for_yamnet(quiet)
+        rms = float(np.sqrt(np.mean(result.astype(np.float64) ** 2)))
+        self.assertEqual(result.dtype, np.float32)
+        self.assertTrue(result.flags.c_contiguous)
+        self.assertAlmostEqual(rms, service.NORMALIZE_TARGET_RMS, delta=0.01)
+        self.assertLessEqual(np.max(np.abs(result)), 1.0)
+
+    def test_near_silent_signal_is_not_amplified(self):
+        silent = tone(32000, 16000, frequency=1000, amplitude=0.0005 * np.sqrt(2))
+        result = service._condition_waveform_for_yamnet(silent)
+        rms = float(np.sqrt(np.mean(result.astype(np.float64) ** 2)))
+        self.assertLess(rms, 0.001)
+
+    def test_already_loud_signal_is_not_attenuated(self):
+        loud = tone(32000, 16000, frequency=1000, amplitude=0.30 * np.sqrt(2))
+        result = service._condition_waveform_for_yamnet(loud)
+        rms = float(np.sqrt(np.mean(result.astype(np.float64) ** 2)))
+        self.assertAlmostEqual(rms, 0.30, delta=0.01)
+
+    def test_high_crest_factor_pulse_respects_peak_ceiling(self):
+        pulse = np.zeros(32000, dtype=np.float32)
+        pulse[8000:8040] = 0.20 * np.sin(2 * np.pi * 1000 * np.arange(40) / 16000)
+        result = service._condition_waveform_for_yamnet(pulse)
+        self.assertLessEqual(float(np.max(np.abs(result))), service.NORMALIZE_PEAK_CEILING + 1e-4)
+
+    def test_dc_offset_and_60hz_hum_are_attenuated_while_1khz_passes(self):
+        t = np.arange(32000, dtype=np.float32) / 16000.0
+        hum_and_tone = 0.25 + 0.1 * np.sin(2 * np.pi * 60 * t) + 0.1 * np.sin(2 * np.pi * 1000 * t)
+        result = service._condition_waveform_for_yamnet(hum_and_tone.astype(np.float32))
+        # Inspect steady-state second half to avoid initial filter transient.
+        steady = result[16000:]
+        spectrum = 2 * np.abs(np.fft.rfft(steady)) / len(steady)
+        freqs = np.fft.rfftfreq(len(steady), 1 / 16000)
+        self.assertLess(abs(float(np.mean(steady))), 0.005)
+        amp_60 = float(spectrum[np.argmin(np.abs(freqs - 60))])
+        amp_1k = float(spectrum[np.argmin(np.abs(freqs - 1000))])
+        self.assertLess(amp_60, 0.55 * amp_1k)
+        self.assertGreater(amp_1k, 0.18)
