@@ -107,7 +107,8 @@ export async function ingestTelemetry(
     // Remember when this table last had a critical reading (audio request rule).
     if (db_level >= Number(table.critical_threshold)) audioStateFor(table.id).lastCriticalAt = now;
     const audioClock = wallClock || (() => now);
-    const activeViolation = await runConfirmationEngine(table, db_level, previous, now, audioClock);
+    const identity = seq && boot_id ? [seq, boot_id] : [];
+    const activeViolation = await runConfirmationEngine(table, db_level, previous, now, audioClock, identity);
     const ledCritical = activeViolation && computeStatus(db_level, table) === "CRITICAL" && table.status !== "PAUSED";
     if (config_version === Number(table.led_config_version)) {
       publishCriticalState(nodeId, ledCritical, { seq, boot_id }, trace);
@@ -115,6 +116,9 @@ export async function ingestTelemetry(
       publishLedState(nodeId, { ...computeLedCounts(db_level, table), critical: ledCritical, seq, boot_id }, trace);
     }
     if (config_version !== undefined) resendNodeConfiguration(table, nodeId, config_version);
+  } catch (error) {
+    logConfirmation(table, "processing_error", previous, { seq, code: error.code });
+    throw error;
   } finally {
     // Keep the history window in the ordered task, after the LED decision.
     // A failed incident decision still contributes to the history window.
@@ -128,24 +132,37 @@ export async function ingestTelemetry(
   queueTableUpdate(table, trace);
 }
 
-/**
- * The firmware reports one level per second. Quantize against the start
- * of the streak so MQTT jitter and bursts don't count as extra seconds.
- * Keep N loud seconds in the last N + 2 slots, with a minimum elapsed
- * duration of N seconds before the first decision.
- */
-function loudWindow(streak, now, dbLevel, required) {
+// Transition logs are always available in Render. Never include audio, user
+// details, connection strings or the complete telemetry payload.
+function logConfirmation(table, event, streak, details = {}) {
+  console.info("[confirmation]", JSON.stringify({
+    node: table.sensor_node_id, event, required: Number(table.confirmation_seconds),
+    critical: Number(table.critical_threshold), since: streak?.monitoring_since,
+    samples: streak?.loud_samples?.length, ...details
+  }));
+}
+
+// Firmware increments seq once per measured second, even if its one-slot
+// outbound queue drops a reading. Count only actual samples, never fill gaps.
+// Older nodes without a boot identity use the original arrival-time buckets.
+function loudWindow(streak, now, dbLevel, required, identity) {
+  const width = required + DIP_TOLERANCE_SECONDS;
+  if (identity.length) {
+    const samples = streak.loud_samples.filter(([time, , seq]) =>
+      identity[0] - seq < width && now.getTime() - time < width * 1000);
+    return [...samples, [now.getTime(), dbLevel, ...identity]];
+  }
   const start = Date.parse(streak.monitoring_since);
   const slot = time => Math.round((time - start) / 1000);
   const current = slot(now);
-  const samples = streak.loud_samples.filter(([time]) => current - slot(time) < required + DIP_TOLERANCE_SECONDS);
+  const samples = streak.loud_samples.filter(([time]) => current - slot(time) < width);
   const last = samples.at(-1);
   if (last && slot(last[0]) === current) last[1] = Math.max(last[1], dbLevel);
   else samples.push([now.getTime(), dbLevel]);
   return samples;
 }
 
-async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) {
+async function runConfirmationEngine(table, dbLevel, previous, now, audioClock, identity) {
   const loud = dbLevel >= Number(table.critical_threshold);
   const required = Number(table.confirmation_seconds);
   const rule = JSON.stringify([
@@ -154,13 +171,29 @@ async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) 
   ]);
   let streak = previous;
 
-  if (streak.monitoring_since && !streak.active_incident_id && (streak.monitoring_rule !== rule || !streak.loud_samples.length)) {
-    await sensorStatusModel.endStreak(table.id);
-    return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock, rule);
+  const [seq, boot] = identity;
+  const [, , lastSeq, lastBoot] = streak.loud_samples.at(-1) ?? [];
+  const start = status => startStreakIfAllowed(table, status, dbLevel, now, loud, audioClock, rule, identity);
+  if (streak.monitoring_since && !streak.active_incident_id) {
+    let reason;
+    if (streak.monitoring_rule !== rule) reason = "rule_changed";
+    else if (!streak.loud_samples.length) reason = "empty_window";
+    else if (boot !== lastBoot) reason = "source_changed";
+    else if (lastSeq > 0xffff0000 && seq < 65536) reason = "sequence_wrap";
+    if (reason) {
+      logConfirmation(table, "reset", streak, { reason, seq, lastSeq });
+      await sensorStatusModel.endStreak(table.id);
+      return start(streak);
+    }
+    if (seq && seq <= lastSeq) {
+      logConfirmation(table, "ignored", streak, { reason: "duplicate_or_old", seq, lastSeq });
+      return false;
+    }
   }
 
   // Reading gap: the node was silent too long during a streak.
   if (streak.monitoring_since && (!streak.last_seen || secondsBetween(now, streak.last_seen) > MAX_READING_GAP_SECONDS)) {
+    logConfirmation(table, "reset", streak, { reason: "reading_gap", seq, lastSeq, gap_s: secondsBetween(now, streak.last_seen) });
     streak = await finishStreak(table, now, { cooldown: Boolean(streak.active_incident_id) });
     if (!streak) return false;
   }
@@ -170,7 +203,9 @@ async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) 
     // dip tolerance. For a loud reading the spell ended at the previous
     // reading, so two quiet readings followed by a loud one keep the streak.
     const quietUntil = loud ? streak.last_seen : now;
-    const quietSeconds = secondsBetween(quietUntil, streak.last_loud_at || streak.monitoring_since);
+    const quietSeconds = seq && lastSeq
+      ? seq - lastSeq - (loud ? 1 : 0)
+      : secondsBetween(quietUntil, streak.last_loud_at || streak.monitoring_since);
     const over = Math.round(quietSeconds) > DIP_TOLERANCE_SECONDS;
 
     if (streak.active_incident_id) {
@@ -190,31 +225,50 @@ async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) 
 
     if (over) {
       // Elapsed time alone cannot turn sparse spikes into an incident.
+      logConfirmation(table, "reset", streak, {
+        reason: seq && loud ? "missing_or_quiet_slots" : "quiet", quiet_s: quietSeconds, db: dbLevel, seq, lastSeq
+      });
       await sensorStatusModel.endStreak(table.id);
-      return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock, rule);
+      return start(streak);
     }
 
     // Live streak, not recorded yet.
     if (loud) {
-      const samples = loudWindow(streak, now, dbLevel, required);
+      const samples = loudWindow(streak, now, dbLevel, required, identity);
+      const gapMs = now.getTime() - new Date(streak.last_seen).getTime();
+      if (seq && (seq !== lastSeq + 1 || gapMs < 500 || gapMs > 1500)) {
+        logConfirmation(table, "irregular_timing", streak, {
+          seq, last_loud_seq: lastSeq, gap_ms: gapMs, db: dbLevel
+        });
+      }
+      if (samples[0][0] !== streak.loud_samples[0][0]) {
+        logConfirmation(table, "window_advanced", streak, { seq, lastSeq, retained: samples.length });
+      }
       streak = await sensorStatusModel.updateConfirmationWindow(table.id, iso(now), samples);
-      if ((streak.streak_labels?.length ?? 0) < CLIPS_PER_STREAK) await maybeRequestAudio(table, now, audioClock);
+      if (!boot && (streak.streak_labels?.length ?? 0) < CLIPS_PER_STREAK) await maybeRequestAudio(table, now, audioClock);
     }
     if (!loud || streak.loud_samples.length < required || secondsBetween(now, streak.monitoring_since) < required) return false;
-    return decide(table, streak, now);
+    const critical = await decide(table, streak, now);
+    if (boot && critical) await maybeRequestAudio(table, now, audioClock);
+    return critical;
   }
 
-  return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock, rule);
+  return start(streak);
 }
 
-async function startStreakIfAllowed(table, status, dbLevel, now, loud, audioClock, rule) {
+async function startStreakIfAllowed(table, status, dbLevel, now, loud, audioClock, rule, identity) {
   if (!loud) return false;
-  if (status.cooldown_until && new Date(status.cooldown_until) > now) return false;
-  await sensorStatusModel.startStreak(table.id, iso(now), dbLevel, rule);
-  // The table just reached the critical level: ask for a clip (same rules
-  // as every other request, so a streak that keeps restarting can't flood
-  // the node with requests).
-  await maybeRequestAudio(table, now, audioClock);
+  if (status.cooldown_until && new Date(status.cooldown_until) > now) {
+    if (Number(status.current_db) < Number(table.critical_threshold)) {
+      logConfirmation(table, "blocked", status, { reason: "cooldown", until: status.cooldown_until });
+    }
+    return false;
+  }
+  const started = await sensorStatusModel.startStreak(table.id, iso(now), dbLevel, rule, identity);
+  logConfirmation(table, "started", started, { seq: identity[0], db: dbLevel });
+  // ESP32 WAV uploads monopolize the telemetry socket. Ask after the
+  // decision so a slow upload cannot interrupt the initial countdown.
+  if (!identity.length) await maybeRequestAudio(table, now, audioClock);
   return false;
 }
 
@@ -304,6 +358,10 @@ async function decide(table, streak, now) {
     }
   );
 
+  logConfirmation(table, inserted ? "recorded" : "reused", streak, {
+    incident_id: incident.id, status: incident.status, elapsed_s: secondsBetween(now, streak.monitoring_since),
+    seq: streak.loud_samples.at(-1)?.[2], peak_db: peak
+  });
   if (inserted) {
     broadcastIncidentCreated(incident);
     return ledCritical;
@@ -385,7 +443,8 @@ export async function ingestStatus(nodeId, { online }, { retained = false } = {}
     await sensorStatusModel.setOnline(table.id, true, { touchLastSeen: !retained });
     publishNodeConfiguration(table, nodeId);
   } else {
-    await sensorStatusModel.setOffline(table.id);
+    const offline = await sensorStatusModel.setOffline(table.id);
+    if (offline) logConfirmation(table, "offline", offline, { reason: "mqtt_offline", retained });
   }
 
   queueTableUpdate(table);

@@ -1,12 +1,11 @@
-import { secondsSince, useTick } from "../../hooks/useTick";
+import { confirmationProgress } from "../../utils/confirmationProgress";
 
 // Progress of a loud streak until the backend records its decision.
 export function ConfirmationProgress({ table, compact = false }) {
-  const now = useTick(500);
   const m = table.monitoring;
   if (!m) return null;
 
-  const elapsed = Math.min(secondsSince(m.since, now) ?? 0, m.loud_seconds ?? 3600);
+  const elapsed = confirmationProgress(m);
   const required = Number(m.required_seconds) || 0;
   const critical = Boolean(table.led_state?.critical);
 

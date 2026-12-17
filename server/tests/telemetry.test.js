@@ -409,6 +409,72 @@ test("dip tolerance: a dip of up to 2 s keeps the streak, a longer one ends it",
   assert.equal(new Date((await incidents(long.table.id))[0].occurred_at).getTime(), at(8).getTime());
 });
 
+function deviceReading(node, time, seq, db_level = 81, boot_id = "001ab2cd") {
+  return ingestTelemetry(node, { db_level, seq, boot_id, fw: "1.7.0" }, { now: at(time) });
+}
+
+test("buffered one-second readings confirm once even when MQTT delivers them in bursts", async () => {
+  const { table, node } = await setup({ confirmation_seconds: 6 });
+  const arrivals = [0, 1, 2, 5.8, 5.9, 6, 6.1];
+  for (const [i, time] of arrivals.entries()) await deviceReading(node, time, i + 1);
+  assert.equal((await incidents(table.id)).length, 1);
+  await deviceReading(node, 7, 8);
+  assert.equal((await violations(table.id)).length, 1);
+  assert.equal((await incidents(table.id)).length, 1);
+});
+
+test("device progress freezes between samples and a WAV upload cannot delay confirmation", async () => {
+  env.mlServiceUrl = fakeMl.url;
+  fakeMl.setResponse(() => ({ category: "Music", confidence: 0.95, top_class: "Guitar" }));
+  const { table, node } = await setup({ confirmation_seconds: 6 });
+  for (let i = 0; i < 6; i++) await deviceReading(node, i, i + 1);
+  assert.equal((await serializeTable(table)).monitoring.progress_seconds, 5);
+  assert.equal(await lastRequest(table.id), null);
+  assert.equal((await incidents(table.id)).length, 0);
+  await deviceReading(node, 6, 7);
+  assert.equal(await lastRequest(table.id), at(6).getTime());
+  const [initial] = await incidents(table.id);
+  assert.equal(initial.category, "General Noise");
+  await ingestAudioClip(node, fakeWav(), { now: at(9) });
+  const [updated] = await incidents(table.id);
+  assert.equal(updated.id, initial.id);
+  assert.equal(updated.category, "Music");
+  assert.equal((await violations(table.id)).length, 1);
+});
+
+test("device gaps, duplicates, reboot and offline produce distinct diagnostics", async t => {
+  const logs = [];
+  t.mock.method(console, "info", (tag, data) => {
+    if (tag === "[confirmation]") logs.push(JSON.parse(data));
+  });
+  const { table, node } = await setup({ confirmation_seconds: 6 });
+  await deviceReading(node, 0, 10);
+  await deviceReading(node, 1, 11);
+  await deviceReading(node, 2, 11);
+  await deviceReading(node, 3, 10);
+  assert.equal((await status(table.id)).loud_samples.length, 2);
+  await deviceReading(node, 4, 15);
+  await deviceReading(node, 11, 16);
+  await deviceReading(node, 12, 1, 81, "0000beef");
+  await ingestStatus(node, { online: false });
+  assert.deepEqual(logs.filter(l => l.reason).map(l => l.reason), [
+    "duplicate_or_old", "duplicate_or_old", "missing_or_quiet_slots", "reading_gap", "source_changed", "mqtt_offline"
+  ]);
+  assert.equal((await incidents(table.id)).length, 0);
+  assert.equal((await status(table.id)).monitoring_since, null);
+});
+
+test("two delayed quiet device samples survive while three clear the streak", async () => {
+  const { table, node } = await setup({ confirmation_seconds: 6 });
+  await deviceReading(node, 0, 1);
+  await deviceReading(node, 3, 2, 45);
+  await deviceReading(node, 3.1, 3, 45);
+  await deviceReading(node, 3.2, 4);
+  assert.equal((await status(table.id)).loud_samples.length, 2);
+  for (let i = 5; i <= 7; i++) await deviceReading(node, i, i, 45);
+  assert.equal((await status(table.id)).monitoring_since, null);
+});
+
 test("six loud seconds in eight survive jitter on the second quiet reading", async () => {
   const { table, reading } = await setup({ confirmation_seconds: 6, critical_threshold: 75 });
   await loud(reading, 0, 3, 76);

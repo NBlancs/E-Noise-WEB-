@@ -90,7 +90,7 @@ export async function recordLedConfigAck(tableId, version) {
 
 // Starts a new streak at `since` with an empty label list. An older incident
 // still waiting for a late label stops waiting.
-export async function startStreak(tableId, since, dbLevel, rule) {
+export async function startStreak(tableId, since, dbLevel, rule, identity = []) {
   const { rows } = await query(
     `UPDATE sensor_status
      SET monitoring_since = $2, last_loud_at = $2, peak_db = $3, monitoring_rule = $4, streak_labels = '[]'::jsonb,
@@ -98,7 +98,7 @@ export async function startStreak(tableId, since, dbLevel, rule) {
          label_incident_id = NULL, label_until = NULL, last_audio_requested_at = NULL, updated_at = NOW()
      WHERE table_id = $1
      RETURNING *`,
-    [tableId, since, dbLevel, rule, JSON.stringify([[Date.parse(since), dbLevel]])]
+    [tableId, since, dbLevel, rule, JSON.stringify([[Date.parse(since), dbLevel, ...identity]])]
   );
   return rows[0] || null;
 }
