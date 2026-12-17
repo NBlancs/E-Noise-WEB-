@@ -42,6 +42,10 @@ function monitoringBlock(table, s) {
     since: s.monitoring_since,
     last_loud_at: s.last_loud_at,
     loud_seconds: s.loud_samples.length,
+    // Advance only on measured evidence. Browser time can keep ticking
+    // during a socket stall, even though no new reading has arrived.
+    progress_seconds: Math.min(s.loud_samples.length, Math.max(0,
+      Math.floor((new Date(s.last_loud_at) - new Date(s.monitoring_since)) / 1000))),
     required_seconds: Number(table.confirmation_seconds),
     label_count: labels.length,
     decided: Boolean(s.active_incident_id),
