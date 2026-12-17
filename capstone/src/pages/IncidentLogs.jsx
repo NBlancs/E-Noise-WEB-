@@ -9,11 +9,12 @@ import { Input, Select } from "../components/common/FormFields";
 import { Pager } from "../components/common/Pager";
 import { AsyncSection } from "../components/common/UiStates";
 import { useIncidents } from "../hooks/useIncidents";
+import { useRealtime } from "../hooks/useRealtime";
 import { useTables } from "../hooks/useTables";
 import { incidentsApi } from "../services/incidents";
 import { exportsApi } from "../services/exports";
 import { rangeParams } from "../utils/dates";
-import { matchesIncidentQuery, paginateItems } from "../utils/incidentsFilter";
+import { affectsIncidentLog, matchesIncidentQuery, paginateItems } from "../utils/incidentsFilter";
 import { useToast } from "../context/ToastContext";
 import { FILTERED_STATUSES } from "../constants";
 
@@ -59,6 +60,15 @@ export default function IncidentLogs() {
   const handlePageSizeChange = next => { setPageSize(Number(next)); resetPages(); };
 
   const incidentsQuery = useIncidents(params);
+  // Refetch with the active server filters, including on reconnect. Ordinary
+  // sensor readings don't change the log and must not trigger requests.
+  const refreshLog = () => incidentsQuery.reload({ background: true });
+  useRealtime({
+    fetcher: refreshLog,
+    onEvent: event => {
+      if (affectsIncidentLog(event, tableId)) refreshLog();
+    }
+  });
   const tablesQuery = useTables();
   const { showToast } = useToast();
   const [modal, setModal] = useState({ open: false, incident: null });

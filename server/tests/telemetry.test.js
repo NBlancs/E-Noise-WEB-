@@ -393,7 +393,9 @@ test("dip tolerance: a dip of up to 2 s keeps the streak, a longer one ends it",
   await short.reading(5, 45); // 1 s dip
   await short.reading(6, 45); // 2 s dip
   await loud(short.reading, 7, 10);
-  assert.equal((await incidents(short.table.id)).length, 1, "the 2 s dip did not restart the 10 s count");
+  assert.equal((await incidents(short.table.id)).length, 0, "nine loud readings are insufficient");
+  await short.reading(11, 70);
+  assert.equal((await incidents(short.table.id)).length, 1, "the two quiet samples did not reset the window");
   assert.equal(new Date((await incidents(short.table.id))[0].occurred_at).getTime(), at(0).getTime());
 
   const long = await setup();
@@ -405,6 +407,39 @@ test("dip tolerance: a dip of up to 2 s keeps the streak, a longer one ends it",
   await long.reading(18, 70);
   assert.equal((await incidents(long.table.id)).length, 1);
   assert.equal(new Date((await incidents(long.table.id))[0].occurred_at).getTime(), at(8).getTime());
+});
+
+test("six loud seconds in eight survive jitter on the second quiet reading", async () => {
+  const { table, reading } = await setup({ confirmation_seconds: 6, critical_threshold: 75 });
+  await loud(reading, 0, 3, 76);
+  await reading(4, 69);
+  await reading(5.08, 70);
+  await reading(6, 75);
+  assert.equal((await incidents(table.id)).length, 0, "only five loud samples");
+  assert.equal((await serializeTable(table)).monitoring.loud_seconds, 5);
+  await reading(7, 81);
+  await reading(8, 82);
+  const logged = await incidents(table.id);
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0].duration_seconds, 7);
+  assert.equal((await violations(table.id)).length, 1);
+});
+
+test("sparse spikes and duplicate arrivals cannot fill the window or retain an expired peak", async () => {
+  const { table, reading, label } = await setup({ confirmation_seconds: 6 });
+  await reading(0, 99);
+  await label(0, "Music");
+  for (const t of [1, 3, 5, 7]) {
+    await reading(t, 45);
+    await reading(t + 1, 70);
+    await reading(t + 1.05, 70);
+  }
+  assert.equal((await incidents(table.id)).length, 0);
+  await loud(reading, 9, 11);
+  const [row] = await incidents(table.id);
+  assert.equal(Number(row.peak_db), 70);
+  assert.equal(row.category, "General Noise");
+  assert.equal(new Date(row.occurred_at).getTime(), at(4).getTime());
 });
 
 test("a reading gap discards the streak instead of confirming it late", async () => {

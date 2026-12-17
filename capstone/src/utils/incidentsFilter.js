@@ -1,5 +1,11 @@
 import { FILTER_REASON_LABELS, INCIDENT_STATUS_LABELS } from "../constants.js";
 
+// A later classification can move a row between categories or out of search results.
+export function affectsIncidentLog({ type, incident }, tableId) {
+  if (type !== "incident:created" && type !== "incident:updated") return false;
+  return !tableId || String(incident.table_id) === String(tableId);
+}
+
 function formatSearchDate(iso) {
   if (!iso) return "";
   const d = new Date(iso);
