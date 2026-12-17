@@ -1,6 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { matchesIncidentQuery, paginateItems } from "../src/utils/incidentsFilter.js";
+import { affectsIncidentLog, matchesIncidentQuery, paginateItems } from "../src/utils/incidentsFilter.js";
+
+test("incident logs refresh for new records and late classifications on the selected table", () => {
+  for (const type of ["incident:created", "incident:updated"]) {
+    const event = { type, incident: { table_id: 2 } };
+    assert.equal(affectsIncidentLog(event, ""), true);
+    assert.equal(affectsIncidentLog(event, "2"), true);
+    assert.equal(affectsIncidentLog(event, "1"), false);
+  }
+  assert.equal(affectsIncidentLog({ type: "table:update" }, ""), false);
+});
 
 const SAMPLE_INCIDENTS = [
   {

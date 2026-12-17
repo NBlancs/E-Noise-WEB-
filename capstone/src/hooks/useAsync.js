@@ -21,9 +21,9 @@ export function useAsync(fn, deps = []) {
     []
   );
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async ({ background = false } = {}) => {
     const currentRequestId = ++requestId.current;
-    setState(s => ({ ...s, loading: true, error: null }));
+    if (!background) setState(s => ({ ...s, loading: true, error: null }));
     try {
       const data = await fn();
       if (mounted.current && currentRequestId === requestId.current) {
@@ -32,7 +32,7 @@ export function useAsync(fn, deps = []) {
       return { data, error: null };
     } catch (error) {
       if (mounted.current && currentRequestId === requestId.current) {
-        setState({ data: null, loading: false, error });
+        setState(s => background && !s.loading && s.data != null ? s : { data: null, loading: false, error });
       }
       return { data: null, error };
     }

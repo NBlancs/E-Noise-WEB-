@@ -41,7 +41,7 @@ function monitoringBlock(table, s) {
   return {
     since: s.monitoring_since,
     last_loud_at: s.last_loud_at,
-    // The incident is recorded after exactly this long (labels don't change it).
+    loud_seconds: s.loud_samples.length,
     required_seconds: Number(table.confirmation_seconds),
     label_count: labels.length,
     decided: Boolean(s.active_incident_id),

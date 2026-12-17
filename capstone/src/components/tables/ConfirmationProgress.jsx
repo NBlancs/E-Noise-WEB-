@@ -6,7 +6,7 @@ export function ConfirmationProgress({ table, compact = false }) {
   const m = table.monitoring;
   if (!m) return null;
 
-  const elapsed = Math.min(secondsSince(m.since, now) ?? 0, 3600);
+  const elapsed = Math.min(secondsSince(m.since, now) ?? 0, m.loud_seconds ?? 3600);
   const required = Number(m.required_seconds) || 0;
   const critical = Boolean(table.led_state?.critical);
 
@@ -17,7 +17,7 @@ export function ConfirmationProgress({ table, compact = false }) {
 
   const sustained = elapsed >= required;
   const percent = required ? Math.min(100, Math.round((elapsed / required) * 100)) : 100;
-  const text = sustained ? "Recording incident..." : `Loud for ${elapsed}/${required} s`;
+  const text = sustained ? "Awaiting confirmation" : `Loud for ${elapsed}/${required} s`;
 
   return (
     <div className={`confirm-progress ${compact ? "compact" : ""}`} role="status" aria-live="polite">

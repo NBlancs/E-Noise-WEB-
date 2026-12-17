@@ -129,10 +129,22 @@ export async function ingestTelemetry(
 }
 
 /**
- * A valid reading at or above critical starts a streak. Confirmation uses
- * a later loud reading and the configured duration. Verified quiet re-arms
- * the table. A gap after a confirmed streak uses the reconnect cooldown.
+ * The firmware reports one level per second. Quantize against the start
+ * of the streak so MQTT jitter and bursts don't count as extra seconds.
+ * Keep N loud seconds in the last N + 2 slots, with a minimum elapsed
+ * duration of N seconds before the first decision.
  */
+function loudWindow(streak, now, dbLevel, required) {
+  const start = Date.parse(streak.monitoring_since);
+  const slot = time => Math.round((time - start) / 1000);
+  const current = slot(now);
+  const samples = streak.loud_samples.filter(([time]) => current - slot(time) < required + DIP_TOLERANCE_SECONDS);
+  const last = samples.at(-1);
+  if (last && slot(last[0]) === current) last[1] = Math.max(last[1], dbLevel);
+  else samples.push([now.getTime(), dbLevel]);
+  return samples;
+}
+
 async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) {
   const loud = dbLevel >= Number(table.critical_threshold);
   const required = Number(table.confirmation_seconds);
@@ -142,7 +154,7 @@ async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) 
   ]);
   let streak = previous;
 
-  if (streak.monitoring_since && !streak.active_incident_id && streak.monitoring_rule !== rule) {
+  if (streak.monitoring_since && !streak.active_incident_id && (streak.monitoring_rule !== rule || !streak.loud_samples.length)) {
     await sensorStatusModel.endStreak(table.id);
     return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock, rule);
   }
@@ -158,7 +170,8 @@ async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) 
     // dip tolerance. For a loud reading the spell ended at the previous
     // reading, so two quiet readings followed by a loud one keep the streak.
     const quietUntil = loud ? streak.last_seen : now;
-    const over = secondsBetween(quietUntil, streak.last_loud_at || streak.monitoring_since) > DIP_TOLERANCE_SECONDS;
+    const quietSeconds = secondsBetween(quietUntil, streak.last_loud_at || streak.monitoring_since);
+    const over = Math.round(quietSeconds) > DIP_TOLERANCE_SECONDS;
 
     if (streak.active_incident_id) {
       // Already recorded. Keep the bulb as it is until the streak ends.
@@ -176,24 +189,19 @@ async function runConfirmationEngine(table, dbLevel, previous, now, audioClock) 
     }
 
     if (over) {
-      // Ended before it was recorded. Normally a streak is recorded the
-      // moment it reaches the confirmation time; this only catches irregular
-      // reading times.
-      if (secondsBetween(streak.last_loud_at, streak.monitoring_since) >= required) {
-        await decide(table, streak, now, { live: false });
-        return false;
-      }
+      // Elapsed time alone cannot turn sparse spikes into an incident.
       await sensorStatusModel.endStreak(table.id);
       return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock, rule);
     }
 
     // Live streak, not recorded yet.
     if (loud) {
-      streak = await sensorStatusModel.continueStreak(table.id, iso(now), dbLevel);
+      const samples = loudWindow(streak, now, dbLevel, required);
+      streak = await sensorStatusModel.updateConfirmationWindow(table.id, iso(now), samples);
       if ((streak.streak_labels?.length ?? 0) < CLIPS_PER_STREAK) await maybeRequestAudio(table, now, audioClock);
     }
-    if (!loud || secondsBetween(now, streak.monitoring_since) < required) return false;
-    return decide(table, streak, now, { live: true });
+    if (!loud || streak.loud_samples.length < required || secondsBetween(now, streak.monitoring_since) < required) return false;
+    return decide(table, streak, now);
   }
 
   return startStreakIfAllowed(table, streak, dbLevel, now, loud, audioClock, rule);
@@ -213,9 +221,9 @@ async function startStreakIfAllowed(table, status, dbLevel, now, loud, audioCloc
 const lateLabelDeadline = now => iso(new Date(now).getTime() + LATE_LABEL_SECONDS * 1000);
 
 // Clears the streak and sets the deadline for any audio still in flight.
-async function finishStreak(table, now, { cooldown = false, client } = {}) {
+async function finishStreak(table, now, { cooldown = false } = {}) {
   const cooldownUntil = cooldown ? iso(new Date(now).getTime() + env.violationCooldownSeconds * 1000) : null;
-  return sensorStatusModel.endStreak(table.id, { cooldownUntil, labelUntil: lateLabelDeadline(now) }, client);
+  return sensorStatusModel.endStreak(table.id, { cooldownUntil, labelUntil: lateLabelDeadline(now) });
 }
 
 /**
@@ -263,16 +271,12 @@ function finishAudioRequest(tableId) {
   }
 }
 
-/**
- * Records the incident. `live` = the streak is still going, so a CONFIRMED
- * incident lights the critical bulb. Returns the new led_critical.
- */
-async function decide(table, streak, now, { live }) {
+// Only a live loud reading can commit a decision.
+async function decide(table, streak, now) {
   const confirmed = table.status !== "PAUSED";
   const label = confirmed ? describeViolationSound(streak.streak_labels || []) : null;
-  const ledCritical = live && confirmed;
+  const ledCritical = confirmed;
   const peak = Number(streak.peak_db);
-  const end = live ? now : streak.last_loud_at;
 
   const startedAt = iso(streak.monitoring_since);
   const { incident, inserted } = await createAutomaticIncident(
@@ -282,7 +286,7 @@ async function decide(table, streak, now, { live }) {
       db_level: peak,
       peak_db: peak,
       filter_reason: confirmed ? null : "table_paused",
-      duration_seconds: Math.max(0, Math.round(secondsBetween(end, streak.monitoring_since))),
+      duration_seconds: Math.max(0, Math.round(secondsBetween(now, streak.monitoring_since))),
       bulb_triggered: ledCritical,
       status: confirmed ? "CONFIRMED" : "IGNORED",
       occurred_at: startedAt
@@ -290,13 +294,12 @@ async function decide(table, streak, now, { live }) {
     {
       startedAt,
       async recordDecision(row, client) {
-        if (live && !await sensorStatusModel.markStreakDecided(table.id, row.id, ledCritical, startedAt, client)) {
+        if (!await sensorStatusModel.markStreakDecided(table.id, row.id, ledCritical, startedAt, client)) {
           throw new Error("The sensor streak changed before its incident could be recorded.");
         }
         if (confirmed) {
-          await sensorStatusModel.setLabelPending(table.id, row.id, live ? null : lateLabelDeadline(now), client);
+          await sensorStatusModel.setLabelPending(table.id, row.id, null, client);
         }
-        if (!live) await finishStreak(table, now, { client });
       }
     }
   );
@@ -308,7 +311,6 @@ async function decide(table, streak, now, { live }) {
   // A previous attempt may have committed before the connection was lost.
   // Reuse that decision and refresh listeners by the existing incident ID.
   broadcastIncidentUpdated(incident);
-  if (!live) return false;
   const persisted = await sensorStatusModel.findByTableId(table.id);
   return persisted?.active_incident_id === incident.id && Boolean(persisted.led_critical);
 }

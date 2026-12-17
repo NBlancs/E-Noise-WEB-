@@ -94,16 +94,32 @@ export async function startStreak(tableId, since, dbLevel, rule) {
   const { rows } = await query(
     `UPDATE sensor_status
      SET monitoring_since = $2, last_loud_at = $2, peak_db = $3, monitoring_rule = $4, streak_labels = '[]'::jsonb,
-         led_critical = FALSE, active_incident_id = NULL,
+         loud_samples = $5::jsonb, led_critical = FALSE, active_incident_id = NULL,
          label_incident_id = NULL, label_until = NULL, last_audio_requested_at = NULL, updated_at = NOW()
      WHERE table_id = $1
      RETURNING *`,
-    [tableId, since, dbLevel, rule]
+    [tableId, since, dbLevel, rule, JSON.stringify([[Date.parse(since), dbLevel]])]
   );
   return rows[0] || null;
 }
 
-// Another loud reading in the running streak: remember when, and the peak.
+// Slide the pending window together with its attribution, peak and sound evidence.
+export async function updateConfirmationWindow(tableId, at, samples) {
+  const since = new Date(samples[0][0]).toISOString();
+  const { rows } = await query(
+    `UPDATE sensor_status
+     SET monitoring_since = $2, last_loud_at = $3, peak_db = $4, loud_samples = $5::jsonb,
+         streak_labels = CASE WHEN monitoring_since = $2 THEN streak_labels ELSE
+           COALESCE((SELECT jsonb_agg(label) FROM jsonb_array_elements(streak_labels) label
+                     WHERE (label->>'at')::timestamptz >= $2), '[]'::jsonb) END,
+         updated_at = NOW()
+     WHERE table_id = $1 RETURNING *`,
+    [tableId, since, at, Math.max(...samples.map(sample => sample[1])), JSON.stringify(samples)]
+  );
+  return rows[0];
+}
+
+// Another loud reading in an already decided streak.
 export async function continueStreak(tableId, at, dbLevel) {
   const { rows } = await query(
     `UPDATE sensor_status
@@ -119,7 +135,7 @@ export async function continueStreak(tableId, at, dbLevel) {
 // (so the same streak can't create a second one) and the bulb state.
 export async function markStreakDecided(tableId, incidentId, ledCritical, startedAt, client) {
   const { rows } = await runnerFor(client).query(
-    `UPDATE sensor_status SET active_incident_id = $2, led_critical = $3, updated_at = NOW()
+    `UPDATE sensor_status SET active_incident_id = $2, led_critical = $3, loud_samples = '[]'::jsonb, updated_at = NOW()
      WHERE table_id = $1 AND monitoring_since = $4 RETURNING *`,
     [tableId, incidentId, Boolean(ledCritical), startedAt]
   );
@@ -133,7 +149,7 @@ export async function markStreakDecided(tableId, incidentId, ledCritical, starte
 export async function endStreak(tableId, { cooldownUntil = null, labelUntil = null } = {}, client) {
   const { rows } = await runnerFor(client).query(
     `UPDATE sensor_status
-     SET monitoring_since = NULL, last_loud_at = NULL, peak_db = NULL, monitoring_rule = NULL,
+     SET monitoring_since = NULL, last_loud_at = NULL, peak_db = NULL, monitoring_rule = NULL, loud_samples = '[]'::jsonb,
          streak_labels = CASE WHEN label_incident_id IS NOT NULL THEN streak_labels ELSE '[]'::jsonb END,
          label_until = CASE WHEN label_incident_id IS NOT NULL AND label_until IS NULL THEN $3::timestamptz ELSE label_until END,
          led_critical = FALSE, active_incident_id = NULL,
@@ -223,7 +239,7 @@ export async function appendStreakLabel(tableId, { category, confidence, top_cla
 export async function setOffline(tableId) {
   const { rows } = await query(
     `UPDATE sensor_status
-     SET is_online = FALSE, led_critical = FALSE,
+     SET is_online = FALSE, led_critical = FALSE, loud_samples = '[]'::jsonb,
          monitoring_since = CASE WHEN active_incident_id IS NOT NULL THEN monitoring_since ELSE NULL END,
          last_loud_at = CASE WHEN active_incident_id IS NOT NULL THEN last_loud_at ELSE NULL END,
          peak_db = CASE WHEN active_incident_id IS NOT NULL THEN peak_db ELSE NULL END,

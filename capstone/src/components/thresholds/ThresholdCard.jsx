@@ -36,7 +36,7 @@ export function ThresholdCard({ table, onSave }) {
       </div>
       <Slider label="Warning (yellow LEDs)" min={30} max={100} value={draft.warning_threshold} onChange={update("warning_threshold")} hint="Must be below critical." />
       <Slider label="Critical (red LEDs)" min={30} max={110} value={draft.critical_threshold} onChange={update("critical_threshold")} />
-      <Slider label="Confirmation time" min={1} max={30} unit="sec" value={draft.confirmation_seconds} onChange={update("confirmation_seconds")} hint="Time above critical before an incident is logged." />
+      <Slider label="Confirmation time" min={1} max={30} unit="sec" value={draft.confirmation_seconds} onChange={update("confirmation_seconds")} hint={`Requires ${draft.confirmation_seconds} loud seconds within ${Number(draft.confirmation_seconds) + 2} seconds. Only a loud reading can confirm.`} />
       <Select label="Table status" value={draft.status} onChange={update("status")} options={TABLE_STATUSES} />
       {(error || issue) && <div className="form-error" role="alert">{error || issue}</div>}
       <button type="button" className="btn btn-primary btn-block" onClick={save} disabled={saving || Boolean(issue)}>
